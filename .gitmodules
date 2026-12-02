@@ -1,0 +1,5 @@
+[submodule "deps/rnd-workflow"]
+	path = deps/rnd-workflow
+	url = git@github.com:Irisity/rnd-workflow.git
+	branch = main
+	update = none

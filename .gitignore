@@ -1,0 +1,6 @@
+# Personal Claude Code state stays out of the repository. The agent configuration that the whole
+# team relies on (project settings, skills and agents) is checked in.
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+!.claude/agents/

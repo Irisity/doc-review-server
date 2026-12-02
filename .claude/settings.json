@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=\"${GIT_SSH_COMMAND:-$(git config core.sshCommand || echo ssh)} -o BatchMode=yes -o ConnectTimeout=5\" git submodule update --init --remote --checkout deps/rnd-workflow >&2 || echo 'Could not update deps/rnd-workflow; using the checked-out version' >&2; } && { git update-index --skip-worktree deps/rnd-workflow || true; } && s=deps/rnd-workflow/hooks/link-at-session-start.sh && { [ -x \"$s\" ] || exit 0; } && exec \"$s\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "s=\"$CLAUDE_PROJECT_DIR/deps/rnd-workflow/hooks/check-plan-draft-history.sh\"; [ -x \"$s\" ] || exit 0; exec \"$s\"",
+            "statusMessage": "Checking plan for draft-history narration"
+          }
+        ]
+      }
+    ]
+  }
+}
