@@ -69,11 +69,12 @@ repositories with their own access rules, so never commit the corpus or any docu
 Commit made-up documents to cover a new case.
 
 ## Branches, commits and pull requests
-- This repository has no Jira project. Every branch, commit and pull request uses the no-ticket
-  form that `deps/rnd-workflow/docs/branching-strategy.md` describes, such as a
-  `task/no-ticket-…` branch and a `(No ticket): ` commit prefix.
-- Do not commit unless asked, and never commit on `main`.
-- Before creating a branch, commit or PR, read and follow
+- This repository has no Jira project. Every commit and pull request uses the no-ticket form that
+  `deps/rnd-workflow/docs/branching-strategy.md` describes, with a `(No ticket): ` prefix.
+- Commit on `main`, and create no branches. One person works here and nothing is pushed yet, so
+  this overrides the branching guide's rule against committing on `main`.
+- Do not commit unless asked.
+- Before writing a commit message or opening a PR, read and follow
   `deps/rnd-workflow/docs/branching-strategy.md`.
 - Before reviewing a PR or addressing review feedback, read and follow
   `deps/rnd-workflow/docs/review-guidelines.md`.
@@ -82,4 +83,4 @@ Commit made-up documents to cover a new case.
 Do freely: read files, search code, run tests.
 Ask first: delete a test; change behavior that `docs/design.md` describes; change the HTTP API,
 the event format or the tool's output, which agents and older tools depend on.
-Never: push without a PR, or commit secrets.
+Never: push unless asked, or commit secrets.
