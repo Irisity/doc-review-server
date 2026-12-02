@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The core package runs in Node and in the browser, so it may use neither
+    // the DOM nor Node's own modules. Leaving both out of the type check is
+    // what enforces that.
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@doc-review/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@doc-review/core": "*",
+    "dompurify": "3.5.1"
+  },
+  "devDependencies": {
+    "jsdom": "29.0.1"
+  }
+}

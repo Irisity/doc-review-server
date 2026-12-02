@@ -90,8 +90,9 @@ The design has these non-goals:
   its **source span**, the start and end offsets of the quote in that
   revision's markdown file. A comment on a Mermaid diagram is the
   exception. Its quote is a label from the drawn diagram, which only the
-  browser's text holds, and its span covers the diagram's whole fenced
-  block, as described under [Comments on diagrams](#comments-on-diagrams).
+  browser's text holds. Its context also comes from the browser's text,
+  and its span covers the diagram's whole fenced block, as described under
+  [Comments on diagrams](#comments-on-diagrams).
 
 ## Architecture
 
@@ -200,6 +201,15 @@ The pipeline therefore leaves out md-redline's optional `keepLineBreaks`
 setting, which is off by default and would turn each such break into a
 visible one.
 
+HTML comments render as md-redline renders them by default. A person's
+note, such as `<!-- Seed file path from test plan -->`, shows as muted text
+that reviewers can select and comment on. An empty comment stays hidden. So
+does a comment that starts with a known tool directive, such as
+`omit in toc` or `prettier-ignore`, from md-redline's list of about 20
+tools. md-redline lets each reader change which comments show. doc-review
+has no such setting, because every reader's rendered text must match the
+server's.
+
 The server runs the same pipeline without a browser to compute each
 revision's rendered text. It needs that text for two jobs:
 
@@ -218,11 +228,12 @@ differences don't break highlights. A test still compares server and browser
 text over a corpus of real documents.
 
 The browser's HTML parser drops the carriage return of each Windows line
-ending, while the server's pipeline keeps it. The server therefore converts
-Windows line endings to plain newlines when the agent publishes a revision,
-and it stores the converted text. Source spans and line numbers refer to
-that text. Line numbers still match the file in the repository, because the
-conversion removes no line breaks.
+ending, and turns a lone carriage return into a newline. The server's
+pipeline keeps both. The server therefore converts every line ending to a
+plain newline when the agent publishes a revision, and it stores the
+converted text. Source spans and line numbers refer to that text. Line
+numbers still match the file in the repository, because the conversion
+removes no line breaks.
 
 ### Format plugins
 
@@ -989,7 +1000,7 @@ reviewer who opens the review in two browsers counts as two reviewers, each
 with its own checkpoint. The author is the exception, as described below.
 
 With the `local` and `devtunnels` providers, the server binds to
-`127.0.0.1`, and the tunnel forwards to it.
+`127.0.0.1`. Under `devtunnels`, the tunnel forwards to it.
 Requests through the tunnel therefore also arrive from `127.0.0.1`, so the
 server can't tell the author's tool from a reviewer by address. The first
 time the server starts, it writes an agent token to a file that only the
@@ -1183,7 +1194,7 @@ are relative to md-redline's repository at commit `250bd6a`.
 
 | Part | md-redline files | How we reuse it |
 | --- | --- | --- |
-| Markdown pipeline | `src/markdown/pipeline.ts`, `src/lib/sanitize-html.ts` | Copy, and remove the references to comment markers |
+| Markdown pipeline | `src/markdown/pipeline.ts`, `src/lib/sanitize-html.ts`, the list of tool directives in `src/lib/settings.ts` | Copy, and remove the references to comment markers |
 | Mermaid rendering | `src/lib/mermaid-renderer.ts`, `src/hooks/useMermaidRenderer.ts` | Copy |
 | Local links | `src/markdown/rewriteLocalUrls.ts` | Adapt to links within a review |
 | Selection capture | `src/lib/selection-resolver.ts`, `src/lib/visible-text.ts`, `src/hooks/useSelection.ts` | Copy |

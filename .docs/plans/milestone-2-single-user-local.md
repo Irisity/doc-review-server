@@ -1,9 +1,9 @@
 # Milestone 2: single-user, local
 
-This plan builds milestone 2 of [the doc-review-server design](../../docs/design.md), at commit
-`88658d1`. It has no ticket. Milestone 2 is the first half of the first version: an author reviews
-their own markdown documents in a browser while their Claude Code or Codex agent answers the
-comments. Colleagues, presence and the `devtunnels` provider wait for milestone 3.
+This plan builds milestone 2 of [the doc-review-server design](../../docs/design.md). It has no
+ticket. Milestone 2 is the first half of the first version: an author reviews their own markdown
+documents in a browser while their Claude Code or Codex agent answers the comments. Colleagues,
+presence and the `devtunnels` provider wait for milestone 3.
 
 The design owns the behaviour. This plan decides how to build it, in which order, and how to test
 it. Where the two seem to differ, the design holds, and the plan needs fixing.
@@ -132,8 +132,10 @@ The list runs from the decision that shapes the most work to the one that shapes
    A user service that starts the server at login was considered and dropped for this milestone,
    because it needs the most setup and WSL runs systemd only when it is enabled.
 6. **The test corpus stays out of git.** The anchoring and text-parity tests read their corpus from
-   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus` builds it from local checkouts
-   of the four repositories, by pairing consecutive committed versions of each markdown file. The
+   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus.mjs` builds it from local
+   checkouts of the four repositories that the design's anchoring experiment used: `irisplus-ent`,
+   `rnd-workflow`, `common-audit-log` and `go-common`. It takes the output folder and each
+   checkout's path as arguments, and pairs consecutive committed versions of each markdown file. The
    corpus holds internal documents from repositories with their own access rules, so copying them
    into this repository's history would widen who can read them. A small committed set of made-up
    documents covers the same cases, such as lists, block quotes, tables, code blocks, frontmatter,
@@ -243,6 +245,8 @@ that means:
   body check on every method that changes state;
 - the server rejects a revision over 2 MB and a comment over 10 KB;
 - rehype-sanitize and DOMPurify share one allowlist, and Mermaid runs in strict mode;
+- neither sanitizer lets a document write its own `data-comment-ids`, so a document can't fake a
+  comment highlight;
 - `watch` and `wait` print comment bodies only in the `reviewer_text` field, and `comments` labels
   each body as reviewer text.
 
@@ -282,25 +286,31 @@ can't swap.
 1. **Rendering core.** Phase 1 sets up the workspaces, linting, formatting and Vitest. It copies
    md-redline's pipeline into `packages/core` without comment markers, and it builds the rendered
    text with source offsets, including the alignment for lists, block quotes and code blocks. It
-   also converts Windows line endings. The browser-only code, `visible-text.ts` and the DOMPurify
-   sanitizer, goes into `packages/web`, because it needs a DOM. The text-parity test and the
-   source-mapping test arrive here, with `scripts/build-corpus` and the committed documents. At the
-   end, the parity test passes on the corpus.
+   also converts every line ending to a plain newline. The browser-only code, `visible-text.ts` and
+   the DOMPurify sanitizer, goes into `packages/web`, because it needs a DOM. The text-parity test
+   and the source-mapping test arrive here, with `scripts/build-corpus.mjs` and the committed
+   documents. At the end, the parity test passes on the corpus.
 2. **Store, publish and reading.** Phase 2 builds the server with the `local` provider, the schema,
    the events table, the data directory files and `doc-review-server stop`. It adds the version
-   endpoint, the client header, the security checks and the size limits. The tool gets `publish`,
-   with document names from the repository and path, the unchanged-file skip, finding the review
-   again, starting the server when none runs, `--new` and `--note`. The web client renders the
-   latest revision and lets the author pick an older one. It adds code
-   highlighting and Mermaid diagrams, loaded only when a document has one. The `README.md` arrives
-   here. At the end, the author can publish a document and read any revision in the browser.
-3. **Comments and anchoring.** Phase 3 adds selection capture and the anchor the server stores,
-   with its own offset and source span. It adds comments, replies, the **Send to agent** checkbox,
-   editing and deleting until someone replies, resolving and reopening. Re-anchoring runs on every
+   endpoint, the client header, the security checks and the size limit for revisions. The tool gets
+   `publish`, with document names from the repository and path, the unchanged-file skip, finding the
+   review again, starting the server when none runs, `--new` and `--note`. The web client renders
+   the latest revision and lets the author pick an older one to read. It adds code highlighting and
+   Mermaid diagrams, loaded only when a document has one. It adapts md-redline's local-link
+   rewriter, so a link to another document in the review opens that document. The adapted rewriter
+   leaves local images alone, where md-redline's points them at a route that reads files. The server
+   never reads the author's repository, and local images wait for a later milestone. The `README.md`
+   arrives here. At the end, the author can publish a document and read any revision in the browser.
+3. **Comments and anchoring.** Phase 3 adds selection capture and the anchor the server stores, with
+   its own offset and source span. It adds comments with their size limit, replies, the **Send to
+   agent** checkbox, editing and deleting until someone replies, resolving and reopening. The
+   browser highlights each comment's text, and both sanitizers reject a `data-comment-ids` attribute
+   that a document writes itself, so a document can't fake a highlight. Re-anchoring runs on every
    publish, with hints from `--anchors`, the diagram rules and the orphan retry. The tool gets
-   `comments`, `reply` and `resolve`, which accept one of the review's files in place of its id, as
-   `publish` finds reviews. The anchoring corpus test arrives here. At the end, comments
-   follow their text through new revisions, and the agent can answer them by hand with the tool.
+   `comments`, `reply` and `resolve`. `comments` accepts one of the review's files in place of the
+   review's id, as `publish` finds reviews. The anchoring corpus test arrives here. At the end,
+   comments follow their text through new revisions, and the agent can answer them by hand with the
+   tool.
 4. **The agent loop.** Phase 4 adds the event stream with `Last-Event-ID` and keepalives, agent
    status, `watch` and `wait` with their cursor, `--after` and the replay of outstanding work, and
    `close`, which also accept a file in place of the review id. It writes the skill and the script
@@ -308,11 +318,12 @@ can't swap.
    doc** button with its `publish.requested` event, the **Close review** button, and the read-only
    state of a closed review. At the end, the author reviews a real document with Claude Code
    watching, and runs one manual Codex review.
-5. **Diffs and checkpoints.** Phase 5 adds the word-level diff in `packages/core` and the diff view,
-   the toggle and the revision picker in the web client. It also adds checkpoints and **Mark as
-   reviewed**, which only moves forward. It adds the banner that offers a new revision without
-   replacing the text under the reader, and unsent comment drafts that survive switching to the
-   new revision. At the end, milestone 2 is complete.
+5. **Diffs and checkpoints.** Phase 5 adds the word-level diff in `packages/core`, and the diff
+   view and its toggle in the web client. The revision picker from phase 2 then sets the two
+   revisions the diff compares. Phase 5 also adds checkpoints and **Mark as reviewed**, which only
+   moves forward. It adds the banner that offers a new revision without replacing the text under the
+   reader, and unsent comment drafts that survive switching to the new revision. At the end,
+   milestone 2 is complete.
 
 Two more ordering constraints hold. Source mapping in phase 1 comes before anchoring in phase 3. The
 events table exists from phase 2, so every later change writes events from the start.

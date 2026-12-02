@@ -1,0 +1,4 @@
+deps/
+package-lock.json
+test-documents/
+*.md
