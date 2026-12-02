@@ -1,0 +1,341 @@
+# Milestone 2: single-user, local
+
+This plan builds milestone 2 of [the doc-review-server design](../../docs/design.md), at commit
+`88658d1`. It has no ticket. Milestone 2 is the first half of the first version: an author reviews
+their own markdown documents in a browser while their Claude Code or Codex agent answers the
+comments. Colleagues, presence and the `devtunnels` provider wait for milestone 3.
+
+The design owns the behaviour. This plan decides how to build it, in which order, and how to test
+it. Where the two seem to differ, the design holds, and the plan needs fixing.
+
+## Background
+
+### Goals
+
+At the end of milestone 2, the author can replace md-redline for their own reviews:
+
+- The author's agent publishes a document with `doc-review publish`, and prints a link.
+- The author opens the link, reads the rendered document, selects text and comments on it.
+- The agent answers each comment sent to it as it arrives, under Claude Code or Codex, while the
+  author keeps using the agent in the terminal.
+- The agent edits the file, and publishes a new revision when the author asks.
+- Comments follow their text into the new revision.
+- The author sees a word-level diff since they last clicked **Mark as reviewed**.
+
+These goals cover the parts that the design's milestone list gives milestone 2: the server with
+the `local` provider and the store, the web client with comments, threads, resolving, checkpoints
+and diffs, the event stream with agent status, the command-line tool with its agent token file,
+and the skill.
+
+### Non-goals
+
+- Colleagues can't reach a review. The `devtunnels` provider, typed names, the private author link
+  and presence belong to milestone 3.
+- Nothing ships to other authors. The design defers distribution until the question of a shared
+  VM is settled. Builders run everything from a clone.
+- Comments in md-redline don't move over. md-redline keeps them as markers inside the files, and
+  the author finishes any open md-redline review in md-redline.
+- Retiring md-redline, the `mdr-review` skill and the "Document review" rule in the author's
+  personal instructions happens after the milestone, when the author decides to switch.
+
+### Anti-goals
+
+- The server must never read or write the author's repository. Only `publish` brings content in.
+- A comment must never land on the wrong text. When in doubt, re-anchoring orphans it.
+- Reviewer text must never reach the agent as instructions. The tool labels it as reviewer text.
+- Nothing may open a browser tab on its own.
+
+### Terms
+
+The design's [Terms](../../docs/design.md#terms) apply: review, revision, author, reviewer, agent,
+checkpoint, anchor and source span. This plan adds one term:
+
+- The *core package* is the TypeScript code that both the server and the web client run: the
+  markdown format plugin, rendered text, source mapping, anchoring and the word diff. It has no
+  DOM and no Node-only imports, so the same code runs on both sides.
+
+## What exists today
+
+- **This repository** holds only [the design](../../docs/design.md), in commits `cc5179f` and
+  `88658d1`. It has no code, no `package.json` and no remote.
+- **md-redline** at commit `250bd6a` holds most of the code the design reuses. Its stack is React
+  19, Vite 8, Hono 4, Tailwind 4, unified with remark and rehype, Mermaid 11 and DOMPurify, tested
+  with Vitest 4 and Playwright. Its MIT licence allows copying with the notice. The reused files are
+  large, and several mix the parts we keep with md-redline's in-file comment markers:
+
+  | File | Lines | What we take |
+  | --- | --- | --- |
+  | `src/markdown/pipeline.ts` | 611 | The markdown pipeline, without comment markers |
+  | `src/components/MarkdownViewer.tsx` | 1,837 | `findMatchRange`, `wrapText` and `createWrapTextIndex` |
+  | `src/lib/mermaid-highlights.ts` | 1,086 | Label highlighting inside diagrams |
+  | `src/components/CommentCard.tsx` | 1,086 | The comment card |
+  | `src/components/CommentForm.tsx` | 837 | The comment form |
+  | `src/hooks/useSelection.ts` | 516 | Selection capture |
+  | `src/components/RenderedDiffView.tsx` | 482 | The fence-aware diff segmenter |
+  | `src/lib/diff.ts` | 258 | The line diff |
+  | `server/index.ts` | 1,960 | The Host, `Sec-Fetch-Site` and JSON body checks |
+  | `server/routes/review-sessions.ts` | 1,648 | The `/wait` long-poll pattern, as a reference |
+
+  The design's [reuse table](../../docs/design.md#what-we-reuse-from-md-redline) lists the
+  smaller files too.
+- **Milestone 1's checks** ran on 2026-12-02, as the design's
+  [check results](../../docs/design.md#check-results) record. A line printed under Monitor wakes
+  an idle Claude Code session. Codex keeps a long command running while the model waits on it. The
+  server and browser agree on rendered text for 839 documents. The fourth check, whether a
+  colleague can open a tenant-only tunnel, is still open. It needs a colleague, and nothing in
+  milestone 2 depends on it.
+- **Experiment and check harnesses** sit in a temporary folder on the author's machine, and no
+  repository tracks them:
+  - the anchoring experiment, `experiment.mjs`, with `build_corpus.py`, which builds its corpus of
+    664 version pairs from four local repositories;
+  - the text-parity harness, `server-side.ts`, `browser-entry.ts` and `compare.mjs`. It runs
+    inside a checkout of md-redline at `250bd6a`, with one added file, `pipeline-export.ts`, that
+    exports the pipeline's internals.
+
+  Phase 1 brings both into this repository as tests. A temporary folder can be cleared, so they
+  get copied into the repository before phase 1 starts.
+- **The author's machine** runs Node.js 22.22.3. `node:sqlite` loads without a flag, and it prints
+  an `ExperimentalWarning`. Claude Code reads skills from `~/.claude/skills/`, and Codex reads them
+  from `~/.codex/skills/`. Both folders exist.
+
+## Decisions
+
+The list runs from the decision that shapes the most work to the one that shapes the least.
+
+1. **Four workspaces in one npm repository.** The repository uses npm workspaces:
+   - `packages/core`, the core package;
+   - `packages/server`, the Hono server, the SQLite store and the event stream;
+   - `packages/web`, the React client, which the server serves once built;
+   - `packages/cli`, the `doc-review` tool, bundled by esbuild into one file.
+
+   The skill lives in `skill/doc-review/`. The design requires the server and the browser to
+   compute the same rendered text and anchors, and one shared package is what guarantees that.
+   Separate workspaces also keep server dependencies out of the tool's bundle, which must stay
+   small and free of native modules. A single package, as md-redline uses, was considered and
+   dropped, because nothing would then stop server code from leaking into the browser or the tool.
+2. **The store uses Node's built-in `node:sqlite`.** It needs no native module, so a later
+   `npm install` needs no compiler or prebuilt binary for each platform. The server suppresses that
+   one `ExperimentalWarning` at startup. `better-sqlite3` was considered and dropped because it is
+   a native module, which would make the later distribution harder for no gain at this scale.
+3. **Copied code keeps md-redline's notice, and nothing tracks upstream.** Each copied file starts
+   with md-redline's copyright and permission notice, and `THIRD_PARTY_NOTICES.md` holds it too, as
+   the design requires. We remove the comment-marker code on the way in. The copies then diverge
+   for good, because the design replaces the markers with a server-side store, so a git subtree or
+   a fork would bring nothing but merge conflicts.
+4. **Builders run from the clone.** `npm run build` builds every workspace. A launcher script at
+   `bin/doc-review` runs the built tool, and `bin/doc-review-server` runs the server.
+   `scripts/link-skill.sh` links `skill/doc-review/` into `~/.claude/skills/` and
+   `~/.codex/skills/`, and it links `bin/doc-review` into `~/.local/bin/`, so the skill can call
+   `doc-review` by name. This follows the design's rule that builders run from a
+   clone until distribution is decided `(confirmed with user)`.
+5. **The test corpus stays out of git.** The anchoring and text-parity tests read their corpus from
+   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus` builds it from local checkouts of
+   the four repositories. The corpus holds internal documents from repositories with their own
+   access rules, so copying them into this repository's history would widen who can read them. A
+   small committed set of made-up documents covers the same cases, such as lists, block quotes,
+   tables, code blocks, frontmatter, Mermaid and Windows line endings. The corpus tests skip, and
+   say so, when the folder is missing.
+6. **The browser loads Mermaid only for documents with a diagram.** `mermaid.min.js` weighs
+   3.2 MB, or 0.87 MB gzipped. Most documents have no diagram, so the client imports Mermaid
+   dynamically when the rendered document holds one.
+7. **Code highlighting uses `rehype-highlight`, in the browser only.** It wraps code tokens in
+   spans with classes and adds no text, which the design requires. Shiki was considered and
+   dropped, because it carries a WebAssembly engine and writes inline styles, which the sanitizer
+   would have to allow.
+8. **The anchor hint file is JSON keyed by comment id.** Each value is either
+   `{"quote": "<new text>"}` or the string `"removed"`. For a comment on a diagram, the quote is the
+   label's new text. The design says only what a hint contains, and the format was left to this
+   milestone `(confirmed with user)`. The tool's help text and the skill define it. The tool rejects
+   an unknown comment id or a malformed file before it uploads anything.
+9. **The version starts at 0.1.0.** The server and the tool share it, as the design's
+   [Versioning](../../docs/design.md#versioning) requires. `GET /api/version` and the
+   `Doc-Review-Client` header exist from phase 2, so every later phase already has them.
+
+## Assumptions
+
+- **Node.js 22 or newer.** The author's machine has 22.22.3. If an author has only Node 20, the
+  server and tool can't start, and `node:sqlite` would need replacing.
+- **`node:sqlite` keeps its API.** Node calls it experimental. If a Node release changes the API,
+  the store layer is the one place to adapt, because no other code touches SQLite directly.
+- **md-redline's extracted code behaves as it does in md-redline.** The text-parity check ran
+  md-redline's pipeline at `250bd6a`, through one added file that only exports it. If removing the
+  comment markers changes the rendered text, the parity test in phase 1 shows it.
+- **Claude Code's Monitor keeps its limits.** The design relies on a watch lasting at most 30
+  minutes and on lines waking an idle session. If Monitor changes, the skill's rule for restarting
+  the watch changes with it.
+- **Codex's final wait can last a full 600-second `wait`.** The check covered 300 seconds, and the
+  design assumes the rest `(confirmed with user)`. If it can't, a quiet Codex review costs more
+  model steps, and the skill can pass a shorter `--timeout`.
+
+## Limitations and accepted risks
+
+- **Only the author can open a review.** The `local` provider serves the operating system user
+  alone, so presence has nothing to show, and colleagues wait for milestone 3. The design's
+  [milestones](../../docs/design.md#milestones) explain the split.
+- **The corpus tests run only where the corpus exists.** A change that breaks anchoring on a real
+  document passes on a machine without the corpus. The committed documents cover the known cases,
+  and the author runs the corpus tests before committing a change to the core package, as
+  [Testing](#testing) says.
+- **Codex gets less testing than Claude Code.** Claude Code is the main agent `(confirmed with
+  user)`. The end-to-end tests play the agent with a script, and only a manual run covers a real
+  Codex session.
+- **A server restart closes every open watch.** `watch` reconnects with the same token and resumes
+  from its cursor, as the design describes. Events written while `watch` reconnects wait in the
+  store, so the only cost is the delay.
+
+## Open questions
+
+1. **Should `doc-review publish` start the server when none is running?** md-redline starts itself
+   on demand, so an author never has to think about it. A server that an agent starts in the
+   background outlives the agent's session, though, and its logs go nowhere the author looks. The
+   design calls the server a separate program and says nothing either way. The answer changes
+   phase 2's `publish` command and the skill's first rule. Without auto-start, `publish` prints
+   the command that starts the server when it can't reach one.
+
+## Proposed solution
+
+The four workspaces split the design's parts as follows.
+
+- **`packages/core`** holds the format plugin interface and the markdown plugin. The plugin wraps
+  md-redline's pipeline, produces the rendered text with a source offset for each character, and
+  splits a revision into diff units. The package also holds re-anchoring, steps 1 to 6 and the
+  diagram rules, and the word diff. The server runs it under Node, and the web client bundles it.
+- **`packages/server`** holds the HTTP API under `/api/v1/`, the SQLite store, the event log, the
+  Server-Sent Events stream, agent status, the `local` provider, and the data directory with its
+  token, cookie key and address files. It also serves the built web client.
+- **`packages/web`** holds the React client: the rendered document, selection, comments and
+  threads in a margin rail, the diff view with its revision picker and toggle, **Mark as
+  reviewed**, the banner for new revisions, and the agent status line.
+- **`packages/cli`** holds `publish`, `watch`, `wait`, `comments`, `reply`, `resolve` and `close`.
+  It finds the server and token through the data directory, and it saves cursors under
+  `~/.local/state/doc-review/`.
+- **`skill/doc-review/`** carries mdr-review's comment-handling rules, plus the design's nine skill
+  rules and the hint file format.
+
+## Details
+
+### Data and migration
+
+The store is new, so nothing migrates. The server creates the schema from the design's
+[data model](../../docs/design.md#data-model) on first start and records its version in SQLite's
+`user_version`. A later release that changes the schema adds a numbered migration that runs at
+startup when `user_version` is lower. md-redline's data stays where it is: its comments live as
+markers in the files, and its diff baselines live in the browser.
+
+### API and messages
+
+The HTTP API, the event stream and the tool's output are new, and this repository holds both
+producer and consumer of each. The design's [Event format](../../docs/design.md#event-format) and
+[Versioning](../../docs/design.md#versioning) set their shape. No older tool exists yet, so no
+compatibility test has anything to run against until the release after this milestone.
+
+### Security
+
+The design's [Security](../../docs/design.md#security) section applies in full. In this milestone
+that means:
+
+- the server binds to `127.0.0.1` only, and `--provider` accepts only `local`;
+- the token file and the cookie key are readable only by the author's operating system account;
+- the Host check runs on every request, the `Sec-Fetch-Site` check on API paths, and the JSON
+  body check on every method that changes state;
+- the server rejects a revision over 2 MB and a comment over 10 KB;
+- rehype-sanitize and DOMPurify share one allowlist, and Mermaid runs in strict mode;
+- `watch` and `wait` print comment bodies only in the `reviewer_text` field, and `comments` labels
+  each body as reviewer text.
+
+A test covers each of these.
+
+### Configuration
+
+The server takes `--provider` with `local` as its only value, which is also the default, and
+`--port`, which defaults to 6380. Both the server and the tool read `DOC_REVIEW_DATA_DIR`, which
+defaults to `~/.local/share/doc-review-server/`. The tests also read `DOC_REVIEW_CORPUS`.
+Phase 2 adds a `README.md` to this repository that documents each of them, with the commands that
+build, start and link everything.
+
+### Observability
+
+The server logs to standard output:
+
+- at startup, its address, provider, data directory and version;
+- one line per request with its method, path, status, time taken, and the `Doc-Review-Client`
+  version when present;
+- every error, with its stack.
+
+It keeps no metrics, because one author on one machine doesn't need them. The tool prints a
+warning when the server's version is newer than its own.
+
+### Cost
+
+None worth measuring. Everything runs on the author's machine for one author.
+
+## Phases
+
+Each phase ends with every test passing and something the author can run. Each phase builds on
+the one before it. Phase 5's banner for new revisions needs phase 4's event stream, so the two
+can't swap.
+
+1. **Rendering core.** Phase 1 sets up the workspaces, linting, formatting and Vitest. It copies
+   md-redline's pipeline into `packages/core` without comment markers, and it builds the rendered
+   text with source offsets, including the alignment for lists, block quotes and code blocks. It
+   also converts Windows line endings. The browser-only code, `visible-text.ts` and the DOMPurify
+   sanitizer, goes into `packages/web`, because it needs a DOM. The text-parity test and the
+   source-mapping test arrive here, with `scripts/build-corpus` and the committed documents. At the
+   end, the parity test passes on the corpus.
+2. **Store, publish and reading.** Phase 2 builds the server with the `local` provider, the schema,
+   the events table and the data directory files. It adds the version endpoint, the client header,
+   the security checks and the size limits. The tool gets `publish`, with document names from the
+   repository and path, the unchanged-file skip, finding the review again, `--new` and `--note`. The
+   web client renders the latest revision and lets the author pick an older one. It adds code
+   highlighting and Mermaid diagrams, loaded only when a document has one. The `README.md` arrives
+   here. At the end, the author can publish a document and read any revision in the browser.
+3. **Comments and anchoring.** Phase 3 adds selection capture and the anchor the server stores,
+   with its own offset and source span. It adds comments, replies, the **Send to agent** checkbox,
+   editing and deleting until someone replies, resolving and reopening. Re-anchoring runs on every
+   publish, with hints from `--anchors`, the diagram rules and the orphan retry. The tool gets
+   `comments`, `reply` and `resolve`. The anchoring corpus test arrives here. At the end, comments
+   follow their text through new revisions, and the agent can answer them by hand with the tool.
+4. **The agent loop.** Phase 4 adds the event stream with `Last-Event-ID` and keepalives, agent
+   status, `watch` and `wait` with their cursor, `--after` and the replay of outstanding work, and
+   `close`. It writes the skill and the script that links it. The web client gets the **Update the
+   doc** button with its `publish.requested` event, the **Close review** button, and the read-only
+   state of a closed review. At the end, the author reviews a real document with Claude Code
+   watching, and runs one manual Codex review.
+5. **Diffs and checkpoints.** Phase 5 adds the word-level diff in `packages/core` and the diff view,
+   the toggle and the revision picker in the web client. It also adds checkpoints and **Mark as
+   reviewed**, which only moves forward. It adds the banner that offers a new revision without
+   replacing the text under the reader, and unsent comment drafts that survive switching to the
+   new revision. At the end, milestone 2 is complete.
+
+Two ordering constraints hold. Source mapping in phase 1 comes before anchoring in phase 3. The
+events table exists from phase 2, so every later change writes events from the start.
+
+## Testing
+
+The design's [Testing](../../docs/design.md#testing) section lists the tiers. Milestone 2 covers
+them as follows:
+
+- **Carried-over tests.** md-redline's tests for the pipeline, selection, visible text,
+  highlighting, margin layout and diff come along with their code in phases 1, 3 and 5, with the
+  marker cases removed.
+- **Text parity.** It runs from phase 1 on the committed documents, and on the corpus when
+  present. The browser side runs in headless Chromium. Phase 2 turns code highlighting on in it.
+- **Corpus runs.** The author runs the corpus tests before committing any change to
+  `packages/core`, because they run only where the corpus exists.
+- **Anchoring corpus.** It runs in phase 3, and it fails on any comment placed on wrong text.
+- **API tests.** They run against a server on a temporary data directory. A fake sign-in provider
+  acts as several users. Resolving by others, and the rule that a comment can't be edited or
+  deleted after a reply, therefore get tested before milestone 3 brings real colleagues.
+- **Command-line tests.** They cover document naming, the unchanged-file skip, finding the review
+  again, the hint file, the cursor, `--after`, the replay and the exact JSON lines.
+- **End-to-end tests.** Playwright drives two browsers as two reviewers, through the fake
+  sign-in provider, while a script plays the agent through the tool. The tests run from
+  publishing through comments, replies, a new revision and the diff.
+- **Compatibility tests.** None yet. No earlier release of the tool exists.
+
+These stay uncovered:
+
+- Real agent sessions. No automated test runs Claude Code or Codex. Phase 4 ends with a manual
+  review in each.
+- Browsers other than Chromium.
+- The corpus tests on any machine without the corpus.
