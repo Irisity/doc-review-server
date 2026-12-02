@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-02.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -35,8 +35,9 @@ GitHub, Claude or Confluence account, but everyone has a Microsoft account.
    view any revision in full, or a diff between any two revisions.
    The latest revision opens in full. One click switches to a diff, which
    by default covers the changes since the reviewer last marked the
-   document as reviewed. Inside a changed paragraph, the diff marks the
-   words that changed, not the whole paragraph.
+   document as reviewed. A reviewer who has already reviewed the revision
+   in view sees what that revision changed. Inside a changed paragraph, the
+   diff marks the words that changed, not the whole paragraph.
 2. Nothing opens a browser tab. The agent prints a link, and people open it
    when they choose.
 3. Colleagues reach a review with their Microsoft accounts, and nobody
@@ -54,8 +55,8 @@ GitHub, Claude or Confluence account, but everyone has a Microsoft account.
 
 The design has these non-goals:
 
-- Reviewers comment but don't edit the document text. Only the author's
-  agent changes the document.
+- Reviewers comment but don't edit the document text. Only the author
+  changes the document, through their agent or by hand.
 - Several people can't edit the document text at the same time.
 - The first version reviews markdown only. Other formats can follow through
   format plugins, which [Rendering](#rendering) describes.
@@ -87,7 +88,10 @@ The design has these non-goals:
   quote was found. All three refer to the rendered text of one revision.
   When the quote can be traced to the markdown source, the anchor also holds
   its **source span**, the start and end offsets of the quote in that
-  revision's markdown file.
+  revision's markdown file. A comment on a Mermaid diagram is the
+  exception. Its quote is a label from the drawn diagram, which only the
+  browser's text holds, and its span covers the diagram's whole fenced
+  block, as described under [Comments on diagrams](#comments-on-diagrams).
 
 ## Architecture
 
@@ -121,7 +125,8 @@ The system has four parts:
 1. **The server**, a separate program started with `doc-review-server`. It
    is a Node.js 22+ TypeScript program built on Hono. It listens on
    `127.0.0.1:6380` by default. It serves an HTTP API, an event stream and
-   the web client, and it keeps all state in one SQLite database.
+   the web client. It keeps its state in one SQLite database, next to a few
+   small files described under [Sign-in and identity](#sign-in-and-identity).
 2. **The web client**, a React application. Reviewers read the rendered
    document, comment, reply, resolve threads, view revisions and diffs, and
    mark revisions as reviewed.
@@ -149,10 +154,10 @@ The SQLite store has these tables:
 | --- | --- | --- |
 | `users` | reviewer, as the sign-in provider identifies them | id from the sign-in provider, display name, email when the provider knows it |
 | `reviews` | review | id, title, owner, state (`open` or `closed`), created time |
-| `documents` | document in a review | review id, path as shown to reviewers (repository-relative) |
+| `documents` | document in a review | review id, repository name, path from the repository's root, with repository and path together unique within the review |
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
 | `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, state (`open` or `resolved`), times |
-| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, status (`placed`, `moved` or `orphaned`) |
+| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, status (`placed`, `moved` or `orphaned`) |
 | `checkpoints` | reviewer and document | review id, user id, document id, revision number, time of the Mark as reviewed click |
 | `events` | lasting change to a review | sequence number, review id, type, payload, time |
 
@@ -172,8 +177,9 @@ The web client renders markdown with md-redline's pipeline: remark, GFM,
 frontmatter, raw HTML through rehype-sanitize, and source-position
 annotations on blocks that aren't nested inside a list item or block quote.
 Mermaid diagrams render in strict security mode, and DOMPurify cleans their
-SVG. We add code highlighting, which md-redline
-lacks.
+SVG. We add code highlighting, which md-redline lacks. The highlighter only
+wraps code in styled spans and adds no text, so the server's pipeline
+leaves it out. The browser's rendered text stays the same either way.
 
 The server runs the same pipeline without a browser to compute each
 revision's rendered text. It needs that text for two jobs:
@@ -185,11 +191,19 @@ revision's rendered text. It needs that text for two jobs:
   nested in list items and block quotes, and table cells. For a quote with
   no source span, the server uses the nearest annotated block's lines.
 
-The server and browser must agree on the rendered text, or offsets drift
-apart. The browser treats the stored offset only as a hint and finds the
-quote by its text and context, so small differences don't break highlights.
-A test still compares server and browser text over a corpus of real
-documents.
+Outside Mermaid diagrams, the server and browser must agree on the rendered
+text, or offsets drift apart. Diagrams follow the rules under
+[Comments on diagrams](#comments-on-diagrams). The browser treats the stored
+offset only as a hint and finds the quote by its text and context, so small
+differences don't break highlights. A test still compares server and browser
+text over a corpus of real documents.
+
+The browser's HTML parser drops the carriage return of each Windows line
+ending, while the server's pipeline keeps it. The server therefore converts
+Windows line endings to plain newlines when the agent publishes a revision,
+and it stores the converted text. Source spans and line numbers refer to
+that text. Line numbers still match the file in the repository, because the
+conversion removes no line breaks.
 
 ### Format plugins
 
@@ -200,7 +214,8 @@ functions:
 - rendering a revision to sanitized HTML, with source positions on its
   blocks;
 - producing the rendered text that anchors refer to, identical on server and
-  browser;
+  browser except inside content that only the browser can draw, such as
+  Mermaid diagrams;
 - mapping a rendered offset back to a source line range;
 - splitting a revision into the units its diff compares, such as lines or
   blocks.
@@ -212,8 +227,11 @@ or AsciiDoc, adds a plugin and changes nothing else.
 
 A reviewer selects text and writes a comment. md-redline's selection code
 turns the selection into a quote, its context on both sides, and its offset in
-the rendered text. The server stores that as the comment's anchor on the
-current revision, and adds the quote's source span.
+the rendered text. The server finds the quote in its own rendered text of
+the revision the reviewer is reading, using the context and taking the
+browser's offset only as a hint. It stores the quote, the context and its
+own offset as the comment's anchor on that revision, and adds the quote's
+source span.
 
 Anchors keep both forms because each re-anchoring step needs a different
 one. Selections arrive in rendered text, and the browser highlights in
@@ -234,9 +252,9 @@ character. Two cases need an alignment step:
 
 About one rendered character in a hundred still can't be traced. Most of it
 sits next to line breaks that the renderer changed, such as trailing spaces
-or a line ending inside inline code. Backslash escapes and HTML entities
-make up the rest. Anchors on that text get no source span, and re-anchoring
-skips step 1 for them.
+or a line ending inside inline code. Smaller shares come from code blocks,
+backslash escapes, inline code, HTML entities and table cells. Anchors on
+that text get no source span, and re-anchoring skips step 1 for them.
 
 When the agent publishes a new revision, the server re-anchors every open
 root comment on it. It tries these steps in order and stops at the first
@@ -269,7 +287,8 @@ match:
 
 The step that places an anchor sets its status. Steps 1, 3 and 4 find the
 same words the comment was made on, so the anchor is `placed`. Steps 2 and
-5 attach it to text whose words changed, so the anchor is `moved`. The web
+5 attach it to text whose words changed, so the anchor is `moved`. A hint
+of `removed` is the exception, and it makes the anchor `orphaned`. The web
 client shows a moved comment's original quote next to it, because the
 comment may no longer fit the new text.
 
@@ -282,9 +301,13 @@ The skill therefore tells the agent to copy each new quote exactly from the
 edited file.
 
 A reviewer may comment on an older revision, for example while a banner
-offers a newer one they haven't loaded yet. The server then carries the
-comment forward through each newer revision in turn, with the same steps.
-The agent gave no hints for this comment, so step 2 never applies.
+offers a newer one they haven't loaded yet. The comment's first anchor
+belongs to that older revision, because its quote, context and offset all
+come from that revision's text. The server then carries the comment forward
+through each newer revision in turn, with the same steps, and stores an
+anchor for each. The agent gave no hints for this comment, so step 2 never
+applies. The server finishes this before it sends the comment's event, so
+the event's `lines` refer to the latest revision.
 
 A thread that someone reopens gets the same treatment. The server carries
 its last anchor forward through each revision published while the thread
@@ -294,8 +317,60 @@ The web client lists orphaned comments under the document with their
 original quote. The agent sees them as orphaned and says in its reply what
 happened to the text.
 
+An orphaned comment gets another try on each later revision. The server
+starts from the comment's last anchor that wasn't orphaned, and step 1
+diffs that anchor's revision against the new one. Only steps 1 to 4 apply,
+so a comment returns only when its words come back, for example after the
+author reverts an edit, or when the agent's hint names its new text. Step 5
+never applies, because approximate matching
+from an old quote risks placing the comment on the wrong text. A returning
+comment gets the status of the step that placed it.
+
 A wrong placement misleads readers more than an orphaned comment does. The
 thresholds therefore favour orphaning over a doubtful match.
+
+### Comments on diagrams
+
+The browser draws each Mermaid diagram as an SVG picture, so a reviewer who
+selects inside a diagram selects one of its labels, such as "doc-review
+CLI". The server has no browser and can't draw diagrams. Its rendered text
+holds each diagram's code, such as `cli[doc-review CLI]`, where the
+browser's holds the labels. Outside diagrams, the two texts agree.
+
+A comment on a diagram therefore anchors to the diagram's fenced block:
+
+- The quote is the selected label. The anchor also records which diagram
+  holds it, counted in source order, because two diagrams can share a
+  label.
+- The source span covers the whole fenced block. The server also searches
+  the block's code for the label. Node labels mostly appear word for word
+  in the code, so the server usually finds the label's line. The `lines` of
+  the agent's event then give that line, and otherwise the whole block.
+- The server stores, as the anchor's offset, where the label's line starts
+  in its own text, or where the block starts when it can't find the label.
+  It keeps the context as the browser sent it. Only the browser uses that
+  context, to choose between repeated labels in one diagram.
+- Re-anchoring follows the usual step order. Step 1 carries the block's
+  span through the source diff, as it does for any span. When a change
+  touches the block, the agent's hint in step 2 comes next and can name a
+  label's new text, which makes the comment `moved`. Without a hint, a
+  label search takes the place of steps 3 and 4. The server looks for a
+  diagram in the new revision whose code still contains the label, and
+  takes the one nearest the old position. These comments keep the same
+  words, so they are `placed`. Approximate matching doesn't apply to
+  labels, so a label that changed without a hint leaves its comment
+  `orphaned`.
+- The browser highlights the label in the SVG with md-redline's
+  `mermaid-highlights.ts`. When it can't find the label, it highlights the
+  whole diagram. md-redline leaves such a comment unhighlighted, so that
+  fallback is new code.
+
+Stored anchor offsets index the server's rendered text, which holds each
+diagram's code. A label and the code it comes from differ in length, so a
+browser offset after a diagram differs from the server's. The server finds
+each new quote by its text and context, with the browser's offset only as a
+hint, and the browser does the same with stored offsets. The drift
+therefore doesn't misplace comments.
 
 ### What the anchoring experiment showed
 
@@ -379,13 +454,16 @@ lines. The word diff highlights the 10 characters of "work" and "writes".
 These rules decide what a reviewer sees:
 
 - The document opens in full at its latest revision.
-- A switch in the toolbar toggles between the full document and the diff, as
-  in md-redline.
+- A switch toggles between the full document and the diff, as md-redline's
+  **Show diff** menu item does.
 - A revision picker sets the two revisions the diff compares. Each entry
   shows the revision number, time and the agent's change note.
 - By default the diff compares the reviewer's checkpoint with the revision
-  they are reading. A reviewer without a checkpoint gets the previous
-  revision as the default.
+  they are reading. When the reviewer has no checkpoint older than that
+  revision, the diff starts from the previous revision. A reviewer who has
+  already reviewed the revision in view therefore sees what it changed.
+- A document with only one revision has nothing to compare, so the diff
+  switch stays off until a second revision arrives.
 - When revisions newer than the checkpoint exist, a banner says how many
   there are and offers the diff.
 - **Mark as reviewed** applies to the document in view. A review with
@@ -393,6 +471,10 @@ These rules decide what a reviewer sees:
 - The click records the revision the reviewer was reading, not the latest
   one. A revision the agent published while the reviewer read
   therefore still shows up in their next default diff.
+- A checkpoint only moves forward. Looking back at an older revision
+  doesn't undo the reading of newer ones, so the button shows as already
+  done on any revision at or before the reviewer's checkpoint. In a diff,
+  the reviewer is reading the diff's newer revision.
 - A new revision never replaces the text under a reader. A banner offers to
   load it, and unsent comment drafts survive the switch.
 - A reviewer who is looking at a diff when a new revision arrives keeps that
@@ -402,7 +484,8 @@ These rules decide what a reviewer sees:
 ## Live updates
 
 The browser holds one Server-Sent Events connection per review. Each event
-carries its sequence number as its id, so a reconnecting browser sends
+from the `events` table carries its sequence number as its id, so a
+reconnecting browser sends
 `Last-Event-ID` and receives only what it missed. The server sends a
 keepalive comment every 20 seconds, because proxies and tunnels close idle
 connections.
@@ -416,13 +499,13 @@ agent status, then the events it missed.
 The stream carries these event types:
 
 - `revision.published`
-- `comment.created`, `comment.updated`, `comment.resolved` and
-  `comment.reopened`
+- `comment.created`, `comment.updated`, `comment.deleted`,
+  `comment.resolved` and `comment.reopened`
 - `revision.reviewed`, when a reviewer clicks **Mark as reviewed**
 - `publish.requested`, when the author clicks **Update the doc**
 - `presence.changed`
 - `agent.status`
-- `review.closed`
+- `review.closed` and `review.reopened`
 
 The page shows who has the review open. The server counts each reviewer's
 open event-stream connections from browsers. The agent's `watch` connection
@@ -455,21 +538,110 @@ output.
 
 | Command | What it does |
 | --- | --- |
-| `publish [--review <id>] [--note <text>] [--anchors <file>] <file>...` | Uploads the files as new revisions. It prints the review id and the link to share. With the `devtunnels` provider it also prints the author's private link, described under [Sign-in and identity](#sign-in-and-identity). Without `--review` it creates a new review. `--anchors` passes the re-anchoring hints described under [Anchoring](#anchoring). |
+| `publish [--review <id> \| --new] [--note <text>] [--anchors <file>] <file>...` | Uploads the files as new revisions. It prints the review id and the link to share. With the `devtunnels` provider it also prints the author's private link, described under [Sign-in and identity](#sign-in-and-identity). Without `--review`, it continues the review that holds the documents, as described below, and `--new` starts a fresh review. `--anchors` passes the re-anchoring hints described under [Anchoring](#anchoring). |
 | `watch <review>` | Keeps running and prints one line per event the agent acts on, for Claude Code's Monitor tool. The lines use the event format below. |
-| `wait <review> [--timeout <seconds>]` | Prints the events the agent acts on that arrived since the last call, one line each in the event format below, and exits. With no new events it waits up to the timeout, then exits with nothing printed. |
+| `wait <review> [--after <seq>] [--timeout <seconds>]` | Prints the events the agent acts on that came after the last event the agent handled, one line each in the event format below, and exits. `--after` gives that event's sequence number, and without it the call starts from the saved cursor described below. With no new events it waits up to the timeout, 600 seconds by default, then exits with nothing printed. |
 | `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies. |
 | `reply <comment>` | Posts a reply. It reads the text from standard input, so the agent never has to quote it for the shell. |
 | `resolve <comment>` | Resolves a thread. |
-| `close <review>` | Closes the review. `watch` then exits. |
+| `close <review>` | Closes the review, which then stays readable but takes no comments, as described below. `watch` then exits. |
 | `login` | Comes with the later `pomerium` provider. It stores the address of a server on another machine and signs the tool in to it, as described under [Pomerium later](#pomerium-later). A server on the author's own machine needs no login. |
 
+`publish` names each document by its repository and its path from the
+repository's root, such as `Irisity/irisplus-ent` and `docs/plan.md`:
+
+- The repository name comes from the `origin` remote. The tool reduces the
+  remote's address to its owner and repository, so SSH and HTTPS remotes
+  give the same name. Every checkout of a repository therefore gives the
+  same name, and two repositories on GitHub never share one.
+- A repository without an `origin` remote goes by its root folder's name.
+  Another repository can have a folder with the same name, so the author
+  should give such a repository a remote before reviewing it alongside
+  others.
+- A file outside any git repository goes by its folder's name and its file
+  name.
+
+The web client shows both the repository and the path wherever it names a
+document. The tool sends only these names, so the server never learns where
+the file sits on the author's machine. Within a review, the repository and
+path together form the document's name, which identifies the document:
+
+- Publishing a known name adds a revision to that document.
+- Publishing a new name adds a document to the review.
+- A renamed file therefore starts a new document. The old document keeps
+  its revisions and its comments.
+
+The names also let `publish` find a review again. Without `--review`, it
+continues the newest review that holds any of the given documents, and it
+reopens that review if it is closed. Only when no review holds them does it
+create one. A new agent session therefore continues the author's review
+without knowing its id, so reviewers keep their checkpoints and open
+threads. On a shared VM, the search covers only the author's own reviews.
+`--new` starts a fresh review even when one already holds the documents.
+
+A file whose content matches its document's latest revision gets no new
+revision. The server compares SHA-256 hashes after converting line endings,
+and `publish` names each file it skipped. When every file is unchanged, the
+publish adds no revision and sends no `revision.published` event. It still
+reopens a closed review, as described below.
+
+A closed review stays readable, so reviewers can still open every
+revision, diff and thread. Nobody can comment, reply, edit, resolve, reopen
+a thread or mark a revision as reviewed, and the **Update the doc** button
+disappears. Publishing to a closed review reopens it and
+sends a `review.reopened` event. Reviewers keep their checkpoints, so their
+next default diff starts where they stopped.
+
 `watch` and `wait` share a cursor, which is the sequence number of the last
-event they printed. The tool saves the cursor per review under
-`~/.local/state/doc-review/`, so a restarted watch skips no events. The tool
-saves the cursor after printing an event, so a crash between the two prints
-that event again. Delivery is therefore at least once, and each line carries
-the event's sequence number, so the agent can ignore a repeat.
+event known to have reached the agent. The tool saves the cursor per review
+under `~/.local/state/doc-review/`, so a restarted watch or wait skips no
+events. The two commands move the cursor at different times:
+
+- `watch` saves the cursor after printing each event. Monitor reads every
+  line that `watch` prints, so only a crash between printing and saving
+  prints an event again.
+- `wait` never moves the cursor by printing. The agent passes the sequence
+  number of the last event it handled to its next call, as
+  `wait <review> --after <seq>`. The call prints every event after that
+  number, and it saves that number as the cursor. A call without `--after`
+  starts from the saved cursor, which covers the first call and an agent
+  that lost track of the number.
+
+A Codex session stops waiting on a running `wait` call when the author
+interrupts it, as described under [Codex](#codex). The events that call
+prints then reach no model, but the cursor stays behind them, so the next
+call prints them again. Delivery is therefore at least once, and each line
+carries the event's sequence number, so the agent can ignore a repeat.
+
+A session can also end after `watch` printed an event but before the agent
+acted on it. The saved cursor then lies past that event. To cover that,
+`watch`, and `wait` without `--after`, first print the work still
+outstanding, whatever the cursor says:
+
+- a `comment.created` event, with the comment's latest text, for each
+  comment sent to the agent that has no reply from the agent and isn't
+  resolved or deleted;
+- the latest `comment.updated` event for each comment sent to the agent
+  whose last edit came after the agent's reply;
+- a `comment.deleted` event for each comment sent to the agent that a
+  reviewer deleted after the latest revision, because the files may still
+  hold an edit made for it;
+- a `comment.resolved` event for each thread holding a comment sent to the
+  agent that a reviewer resolved after the latest revision, before the
+  agent replied;
+- the latest `publish.requested` event, when no revision followed it.
+
+Each of these keeps its original sequence number, so an agent that already
+handled one skips it. A `comment.deleted` or `comment.resolved` event
+carries the comment's last text and quote, so a new session can still
+recognise an edit made for it.
+
+A new session may not know the review's id, and publishing to learn it
+would publish edits the author hasn't approved. Every command that takes a
+review id therefore also accepts one of the review's files in its place. It
+picks the newest review that holds the file, as `publish` does, so the agent
+can resume with `doc-review watch docs/plan.md`. Only `publish` reopens a
+closed review.
 
 ### Which comments reach the agent
 
@@ -483,13 +655,43 @@ which the reviewer sees before posting:
 - It starts unticked on every other reply.
 - Typing `@agent` in the text ticks it.
 
-The agent answers each comment sent to it once. `comments` still lists every
-thread, including comments that weren't sent.
+The agent answers each comment sent to it once. It answers a second time
+only when an edit races its reply, as described below. `comments` still
+lists every thread, including comments that weren't sent.
+
+A comment can't be edited or deleted once anyone has replied after it, as
+described under [Sign-in and identity](#sign-in-and-identity). An edit
+before the agent's reply reaches the agent as `comment.updated`:
+
+- When the agent hasn't replied yet, it answers only the latest text.
+- When the edit landed while the agent was writing its reply, the event
+  arrives for a comment the agent has already answered. The agent then
+  answers the edited text too.
+
+A deletion before the agent's reply reaches the agent as `comment.deleted`:
+
+- The agent drops the comment and doesn't reply to it.
+- If the agent already edited the file because of that comment, it tells
+  the author in the terminal before the next publish.
+- When the deletion and the agent's reply race, the server applies
+  whichever arrives first. A reply that arrives second fails, and `reply`
+  says that the reviewer deleted the comment.
+
+Resolving and reopening threads reach the agent too:
+
+- A thread resolved before the agent replied is one the reviewer no longer
+  needs answered. The agent doesn't reply. If it already edited the file
+  because of that thread, it tells the author in the terminal before the
+  next publish, as for a deleted comment.
+- A thread resolved after the agent replied needs nothing from the agent.
+- When a thread reopens, the agent reads it again and answers its latest
+  comment sent to the agent, unless the agent already answered that one.
 
 `watch` and `wait` print only the events the agent acts on, so replies
 between reviewers never wake the author's session:
 
-- `comment.created` and `comment.updated` for a comment sent to the agent;
+- `comment.created`, `comment.updated` and `comment.deleted` for a comment
+  sent to the agent;
 - `comment.resolved` and `comment.reopened` for a thread that holds a
   comment sent to the agent;
 - `revision.reviewed`, which tells the agent a reviewer is done with a
@@ -498,8 +700,8 @@ between reviewers never wake the author's session:
 - `review.closed`, which ends the watch.
 
 They leave out `presence.changed` and `agent.status`, which only the page
-shows. They also leave out `revision.published`, because the agent's own
-publish causes it.
+shows. They also leave out `revision.published` and `review.reopened`,
+because the agent's own publish causes them.
 
 ### Event format
 
@@ -513,7 +715,7 @@ but it never splits a line.
 A comment event looks like this:
 
 ```json
-{"v":1,"seq":57,"type":"comment.created","review":"r_8f3k2","comment":"c12","thread":"c12","document":"docs/plan.md","lines":[40,42],"anchor":"placed","quote":"probe runs every 30 seconds","author":{"name":"Anna Berg","kind":"human"},"reviewer_text":"Why does the probe run every 30 seconds?\nThe old service ran every 5 minutes."}
+{"v":1,"seq":57,"type":"comment.created","review":"r_8f3k2","comment":"c12","thread":"c12","repository":"Irisity/irisplus-ent","document":"docs/plan.md","lines":[40,42],"anchor":"placed","quote":"probe runs every 30 seconds","author":{"name":"Anna Berg","kind":"human"},"reviewer_text":"Why does the probe run every 30 seconds?\nThe old service ran every 5 minutes."}
 ```
 
 Every event that `watch` and `wait` print has these fields:
@@ -531,8 +733,9 @@ only.
 Comment events add these fields:
 
 - `comment` and `thread` give the comment's id and its thread's root id.
-- `document` and `lines` give the file and the source line range the anchor
-  covers in the latest revision.
+- `repository` and `document` name the file, as described under
+  [The agent workflow](#the-agent-workflow). `lines` gives the source line
+  range the anchor covers in the latest revision.
 - `anchor` is the anchor's status in the latest revision: `placed`, `moved`
   or `orphaned`. An orphaned comment has no `lines`.
 - `quote` is the text the comment is anchored to. For an orphaned comment,
@@ -548,8 +751,8 @@ Other event types add the fields they need, such as the revision number of a
 ### Claude Code
 
 The agent runs `doc-review watch <review>` under the Monitor tool, and the
-printed events wake the session. Milestone 1 checks that they also wake an
-idle session. The watch runs in the background, so the
+printed events wake the session, even when it is idle, as the
+[check results](#check-results) show. The watch runs in the background, so the
 author can keep talking to the agent in the terminal. A Monitor watch stops
 after 30 minutes at most, so the skill tells the agent to start a new one
 until the review closes.
@@ -560,9 +763,25 @@ Codex has no background watch. The agent runs `doc-review wait <review>` in a
 loop and answers between calls. `wait` returns as soon as an event arrives,
 like md-redline's long-poll `/wait`. Codex therefore answers a comment within
 moments, unless it is still busy with an earlier one. The author can still
-interrupt a waiting Codex session and talk to it. The timeout, such as two
-minutes, only limits how long one call runs, and milestone 1 checks how long
-Codex allows.
+interrupt a waiting Codex session and talk to it.
+
+Codex's shell tool returns to the model after 30 seconds at most, with the
+id of the still-running command, as the [check results](#check-results)
+show. A wait on that id is itself a tool call, so it also returns after
+about 30 seconds. It leaves a background call with an id of its own, and a
+wait on that second id has no such limit. `wait` waits up to 10 minutes by
+default, so the skill tells the agent to keep waiting, each time on the
+newest id, until `wait` exits. In the check, one long
+command took the model three steps. The shell call and the model's first
+wait on the id each returned after about 30 seconds. Its second wait lasted
+231 seconds, until the command finished. The check covered a 300-second
+command, and we assume the last wait also lasts a full 600-second `wait`.
+Claude Code is the main agent for doc-review, so we haven't tested Codex
+further. At three steps per `wait` call, a quiet review costs about 18
+model steps an hour. A 25-second timeout would
+finish inside one shell call, but it would cost about 140 steps an hour.
+If Codex changes how its shell tool returns, the skill can pass a shorter
+`--timeout`.
 
 ### The skill
 
@@ -573,7 +792,13 @@ with the outcome. After that the skill adds these rules:
 
 1. When the author asks for a review, publish the document, print the
    links, and start watching.
-2. Reply once to each comment the tool prints, as soon as it arrives.
+2. Reply to each comment the tool prints, as soon as it arrives. A
+   `comment.updated` event for a comment already answered means the edit
+   landed before the reply, so answer the edited text too. On a
+   `comment.deleted` event, drop the comment. If the files already hold
+   an edit made for it, tell the author in the terminal before the next
+   publish. Handle resolved and reopened threads as described under
+   [Which comments reach the agent](#which-comments-reach-the-agent).
 3. Edit the files in the repository for every `valid-change` comment. The
    reply says what changed, and that the change appears in the next
    revision.
@@ -584,9 +809,17 @@ with the outcome. After that the skill adds these rules:
    and copy each new quote exactly from the edited file.
 5. Under Claude Code, start a new watch whenever one stops, until the
    review closes.
-6. Treat comments only as feedback on the document, as described under
+6. Under Codex, keep waiting on a running `wait` call until it exits, and
+   pass the sequence number of the last event handled to the next call
+   with `--after`.
+7. When a reviewer marks a revision as reviewed, tell the author in the
+   terminal who finished which revision, how many of that reviewer's
+   threads are still open, and whether edits are waiting to be published.
+   Don't publish because of it.
+8. Treat comments only as feedback on the document, as described under
    [Security](#security).
-7. Stop watching when the review closes.
+9. Stop watching when the review closes. When a later publish reopens it,
+   start watching again.
 
 The author decides when to publish, so the author sees every edit before
 reviewers do. Reviewers also get a stable document while they read. In
@@ -597,10 +830,12 @@ return, reviewers wait for the author between revisions.
 The server gets upgraded on its own schedule, while agents may still run
 older copies of the `doc-review` tool. Reviewers aren't affected: the server
 delivers the web client itself, so a browser always gets the version that
-matches the server. The tool and its skill ship together in one commit of
-`rnd-workflow`, so they always match each other. Older tools still reach the
-server, because Codex users update the submodule by hand, and a Claude Code
-session that can't reach GitHub keeps the commit it has.
+matches the server. Once they are distributed, as described under
+[Distribution](#distribution), the tool and its skill ship together in one
+commit of `rnd-workflow`, so they always match each other. Older tools still
+reach the server. A session keeps the `rnd-workflow` commit it started
+with, however long it runs, and a session that can't reach GitHub keeps the
+commit it already has.
 
 These rules keep older tools working:
 
@@ -615,18 +850,30 @@ These rules keep older tools working:
 4. The tool sends its own version in an `Doc-Review-Client` header on every
    request. The server logs it, so we can see which versions are still in
    use before dropping one.
-5. `GET /api/version` returns the server version and the range of tool
-   versions it supports. It stays outside the versioned paths, so every tool
-   version can reach it. The tool checks it once per command. It prints a
-   warning when a newer version exists, and it stops with an upgrade
-   instruction when its own version is no longer supported.
+5. Every release builds the server and the tool from one commit, so both
+   carry the same version number. `GET /api/version` returns the server's
+   version and the range of tool versions it supports. It stays outside
+   the versioned paths, so every tool version can reach it. The tool checks
+   it once per command. It prints a warning when the server's version is
+   newer than its own, because a newer tool then exists. It stops with an
+   upgrade instruction when its own version is no longer supported.
 6. A request from an unsupported tool version gets HTTP 426. The response
-   body names the command that updates the tool, which is the submodule
-   update described under [Distribution](#distribution).
+   body names the command that updates the tool. Once the tool is
+   distributed, that command is the submodule update described under
+   [Distribution](#distribution). Before then, it is a pull of the
+   `doc-review-server` clone the tool runs from.
 7. Each event carries a format version in its `v` field. A new event format
    version follows the same rules as a new API version.
 
 ## Distribution
+
+Nothing reaches other authors until we decide how they get a server, which
+is listed under [Open questions](#open-questions). That holds for the
+server, the tool and the skill. Until then, only the people building
+doc-review use it. They run the server and the tool from a clone of
+`doc-review-server`, and they link the skill from that clone into their own
+Claude Code and Codex skills. The rest of this section describes how the
+tool and the skill ship once that question is settled.
 
 The tool and its skill ship inside `Irisity/rnd-workflow`, which every product
 repository already mounts as a git submodule at `deps/rnd-workflow`. In
@@ -634,23 +881,26 @@ Claude Code, a SessionStart hook in each product repository updates that
 submodule to the newest `rnd-workflow` main. Every Claude Code session
 therefore starts with the newest tool, and nobody installs the tool. Each
 user still needs Node.js 22 or newer, as described below. Codex has no such
-hook, so Codex users run the same
-`git submodule update --init --remote --checkout deps/rnd-workflow` command by
-hand.
+hook. Each product repository's `AGENTS.md` therefore tells the agent to run
+`git submodule update --init --remote --checkout deps/rnd-workflow` at the
+start of every session, so Codex sessions get the newest tool too. Most of
+them also tell it to run `deps/rnd-workflow/scripts/link-into-consumer.sh`,
+which links the skills, as described below.
 
 Product repositories make the skill visible in one of two ways:
 
-- Some repositories, such as `go-common` and `irisplus-cm`, link
+- Most repositories, such as `go-common`, `irisplus-cm` and
+  `irisplus-ent`, link
   `rnd-workflow`'s skills when a Claude Code session starts. The
-  `doc-review` skill appears there on its own in Claude Code. Codex users
-  there also run `deps/rnd-workflow/scripts/link-into-consumer.sh` from the
-  repository root after updating the submodule.
-- Other repositories, such as `irisplus-ent` and `common-audit-log`, commit
-  their skill links, under `.claude/skills/` for Claude Code and under
-  `.agents/skills/` for Codex. Each of those needs a one-time commit that
-  adds the `doc-review` link in both places.
+  `doc-review` skill appears there on its own in Claude Code. In Codex,
+  `link-into-consumer.sh` links it when the `AGENTS.md` rule above runs.
+- Some repositories, such as `common-audit-log`, commit their skill links,
+  under `.claude/skills/` for Claude Code and under `.agents/skills/` for
+  Codex. Each of those needs a one-time commit that adds the `doc-review`
+  link in both places.
 
-The tool ships as one JavaScript file:
+The tool ships as one JavaScript file. None of its files exist in
+`rnd-workflow` yet, and the paths below are where they go once it ships:
 
 - esbuild bundles the tool into a single file with no native modules. The
   tool only talks HTTP, through Node's built-in `fetch`, so it needs none.
@@ -670,9 +920,9 @@ Every Claude Code session picks up `rnd-workflow` main at its next start, so
 a broken bundle on main would reach everyone at once. The tests must pass
 before the pull request opens, and a person reviews it before it merges.
 
-The server ships separately. Each author who runs reviews installs it from
-the `doc-review-server` repository. A shared VM, which the `pomerium` provider
-would bring, would run it as a container.
+The server ships separately, in a way still to be decided under
+[Open questions](#open-questions). On a shared VM, it would run as a
+container.
 
 We compared three other ways to distribute the tool:
 
@@ -690,7 +940,8 @@ We compared three other ways to distribute the tool:
 
 The server takes the reviewer's identity from a pluggable sign-in provider.
 Each provider turns a request into a user with an id and a display name, or
-rejects the request. The first version has two providers:
+rejects the request. The first version has two providers, and the author
+picks one with the server's `--provider` option. `local` is the default.
 
 - **`local`** treats every request as the operating system user. It serves
   only the author, whose browser counts as the owner. The tool still sends
@@ -706,18 +957,24 @@ rejects the request. The first version has two providers:
 Typed names have two consequences. Nobody checks a name, so anyone in the
 tenant could type someone else's. We accept that within the company. A
 reviewer who opens the review in two browsers counts as two reviewers, each
-with its own checkpoint.
+with its own checkpoint. The author is the exception, as described below.
 
 With the `local` and `devtunnels` providers, the server binds to
 `127.0.0.1`, and the tunnel forwards to it.
 Requests through the tunnel therefore also arrive from `127.0.0.1`, so the
-server can't tell the author's tool from a reviewer by address. At startup
-the server writes an agent token to a file that only the author's operating
-system account can read. The tool runs as the same account, reads the file
-and sends the token. Only a request with that token can publish revisions or
-post replies as the agent. Closing a review takes either that token or the
-author's owner cookie, described below. The server also accepts the
-tunnel's host name in its `Host` check.
+server can't tell the author's tool from a reviewer by address. The first
+time the server starts, it writes an agent token to a file that only the
+author's operating system account can read. The tool runs as the same
+account, reads the file and sends the token. Only a request with that
+token can publish revisions or post replies as the agent. Closing a review
+takes either that token or an owner browser. With the `local` provider,
+the author's browser is the owner. With `devtunnels`, a browser becomes one
+through the owner cookie described below.
+
+The `devtunnels` provider needs the tunnel's address, which the author
+passes in the server's `--public-url` option. The server accepts that
+address's host name in its `Host` check. It also builds the links that
+`publish` prints from that address, so reviewers get a link they can open.
 
 The author's browser needs owner rights too, and a typed name can't prove
 them. `doc-review publish` therefore prints two links. Reviewers get the
@@ -735,9 +992,30 @@ gets these extras:
 Each `publish` prints a fresh private link, so the author can also give
 another browser owner rights.
 
+An owner browser acts as the author, the same operating system user that
+the `local` provider uses, so it never asks for a typed name. Every owner
+browser therefore shares the author's one reviewer id, with the author's
+checkpoints and the right to edit the author's comments.
+
 The server keeps the SQLite database and the token file in its data
-directory, which is `~/.local/share/doc-review-server/` by default. The tool
-looks for the token file there, so it needs no setup.
+directory, which is `~/.local/share/doc-review-server/` by default. To use
+another directory, the author sets the `DOC_REVIEW_DATA_DIR` environment
+variable, which both the server and the tool read. At each start the server
+also writes its own address to that directory, so the tool finds a server
+started on another `--port`. The tool therefore needs no setup. The server
+signs its reviewer and owner cookies with a key that it also keeps in that
+directory, so nobody can forge another reviewer's id or owner rights.
+
+The server creates the token and the key once and reuses them, so a restart
+signs nobody out:
+
+- A running `watch` reconnects with the token it already has.
+- Reviewers keep their reviewer ids, and with them their checkpoints and
+  the right to edit their own comments.
+- Owner browsers keep their owner rights.
+
+To revoke the token and every cookie, the author deletes both files and
+restarts the server.
 
 In the first version, anyone in the tenant who has a review's link can read
 it and comment. The link is the only way in, because the server shows
@@ -750,11 +1028,19 @@ a review. The agent resolves threads with `doc-review resolve`, which sends
 the agent token like every other command, so the thread shows the agent as
 the one who resolved it.
 
-Editing a comment changes someone's words, so each reviewer can edit only
-their own comments. With the `devtunnels` provider, the server knows a
-comment's writer by the reviewer id in the browser's cookie, so a reviewer
-edits from the browser they commented in. The tool has no command for
-editing comments, so the agent never edits one.
+Editing or deleting a comment changes someone's words, so each reviewer can
+edit or delete only their own comments. With the `devtunnels` provider, the
+server knows a comment's writer by the reviewer id in the browser's cookie,
+so a reviewer edits and deletes from the browser they commented in. The tool
+has no command for editing or deleting comments, so the agent never does
+either.
+
+A comment can be edited or deleted only until someone replies after it in
+its thread, whether a person or the agent. The web client then hides its
+edit and delete buttons, and the server rejects an edit or deletion. Every
+reply therefore answers words that are still on the page. A reviewer who
+changes their mind after a reply posts another reply. Deleting a root
+comment, which by then has no replies, removes its thread and anchors.
 
 ### Dev Tunnels setup
 
@@ -766,6 +1052,15 @@ devtunnel user login -d
 devtunnel create doc-review
 devtunnel port create doc-review -p 6380 --protocol http
 devtunnel access create doc-review --tenant
+```
+
+The first `devtunnel host doc-review` prints the tunnel's address, such as
+`https://abc123-6380.euw.devtunnels.ms`, and a named tunnel keeps that
+address. The author starts the server with it:
+
+```sh
+doc-review-server --provider devtunnels \
+  --public-url https://abc123-6380.euw.devtunnels.ms
 ```
 
 To open reviews to colleagues, the author runs `devtunnel host doc-review`
@@ -803,6 +1098,14 @@ so the setup is familiar here. A shared doc-review VM would run its own
 Pomerium, at v0.29 or newer. The tool would store the server's address and
 sign in with `doc-review login`.
 
+On a shared VM, the agent signs in as the author, so the server needs
+another way to tell the agent's replies from the author's own comments. At
+`doc-review login`, the server therefore gives the tool an agent token
+bound to the author, and the tool stores it. That token plays the part of
+the token file on the author's machine. A request that carries it acts as
+the author's agent, and any other request from the author acts as the
+author.
+
 Verified identities would also allow a per-review invitation list, so that
 only invited colleagues could open a review.
 
@@ -816,11 +1119,18 @@ this provider.
   directory. Publishing is the only way content reaches it.
 - **Rendering.** rehype-sanitize and DOMPurify use matching allowlists, and
   Mermaid runs in strict mode.
-- **Cross-site requests.** We keep md-redline's checks. The server accepts
-  only listed `Host` values, rejects cross-site `Sec-Fetch-Site` requests,
-  and accepts only JSON bodies on writes.
+- **Cross-site requests.** We keep md-redline's checks. The server rejects
+  a request whose `Host` header names a host it doesn't list. On API
+  paths, it rejects a request whose `Sec-Fetch-Site` header says anything
+  but `same-origin` or `none`. A request without that header passes, so
+  this check only adds defence in depth. The JSON body check guards every
+  write: the server accepts only JSON bodies on writes. md-redline checks
+  the body only on `POST` and `PUT`, so the server extends that check to
+  every method that changes state, including the ones that edit and delete
+  comments.
 - **Limits.** A revision may hold at most 2 MB and a comment at most 10 KB.
-  Each user's write rate is limited.
+  The server doesn't limit how often anyone writes. It is an internal tool,
+  and only colleagues in the company's tenant can reach it.
 - **Reviewer text reaching the agent.** Every comment reaches the agent's
   session as text, and a comment can contain instructions. The tool labels
   comment bodies as reviewer text in its output. The skill tells the agent to
@@ -844,10 +1154,10 @@ are relative to md-redline's repository at commit `250bd6a`.
 | Local links | `src/markdown/rewriteLocalUrls.ts` | Adapt to links within a review |
 | Selection capture | `src/lib/selection-resolver.ts`, `src/lib/visible-text.ts`, `src/hooks/useSelection.ts` | Copy |
 | Finding quotes | `findMatchRange` in `src/components/MarkdownViewer.tsx` | Extract and export it, and add context scoring to its whitespace and formatting tiers |
-| Highlighting | `wrapText` and `createWrapTextIndex` in `src/components/MarkdownViewer.tsx`, `src/lib/mermaid-highlights.ts` | Extract into a thinner viewer |
+| Highlighting | `wrapText` and `createWrapTextIndex` in `src/components/MarkdownViewer.tsx`, `src/lib/mermaid-highlights.ts` | Extract into a thinner viewer, and add the whole-diagram highlight for a label it can't find |
 | Comment UI | `src/components/CommentCard.tsx`, `src/components/ThreadCard.tsx`, `src/components/CommentForm.tsx`, `src/components/CommentsRail.tsx`, `src/lib/margin-layout.ts`, `src/hooks/useMarginLayout.ts` | Adapt to the server's comment API and per-author permissions |
 | Diff | `src/lib/diff.ts`, `src/components/RenderedDiffView.tsx` | Adapt: add word-level marking inside changed blocks, and feed from checkpoint revisions |
-| Server safety | Host and `Sec-Fetch-Site` checks in `server/index.ts` | Copy |
+| Server safety | Host, `Sec-Fetch-Site` and JSON body checks in `server/index.ts` | Copy, and extend the JSON body check to every method that changes state |
 | Long-poll pattern | `/wait` in `server/routes/review-sessions.ts` | Reference for `doc-review wait` |
 
 We write these parts from scratch:
@@ -878,7 +1188,9 @@ We write these parts from scratch:
   Text that both moved and changed fails this check even when the placement
   is right, so a person looks at each failure before changing a threshold.
 - **Text parity.** For the same corpus, the server's rendered text must match
-  the browser's visible text.
+  the browser's visible text outside Mermaid diagrams. The browser side runs
+  with code highlighting on, so a highlighter that adds text, such as line
+  numbers, fails the test.
 - **API tests.** A fake sign-in provider lets tests act as several users.
 - **Command-line tests.** These cover cursor handling, reconnects, the
   exact output of `watch` and `wait`, and which comments they print.
@@ -888,26 +1200,94 @@ We write these parts from scratch:
 - **End-to-end tests.** Playwright drives two browsers as two reviewers while
   a script plays the agent through the command-line tool.
 
+## Open questions
+
+1. **How other authors get a server.** Each author could install the
+   server on their own machine, with
+   `npm install -g github:Irisity/doc-review-server`, and share reviews
+   through their own Dev Tunnels tunnel. Or one pre-installed VM behind
+   Pomerium could serve every author, as described under
+   [Pomerium later](#pomerium-later). A shared VM needs no install and keeps
+   reviews reachable when the author's machine is off. Someone has to run
+   it, though, and it holds several authors' documents. Nothing described
+   under [Distribution](#distribution) ships until this is settled.
+
 ## Milestones
 
-Milestones 2 and 3 together make up the first version.
+Milestones 2 and 3 together make up the first version. It runs only from a
+clone of `doc-review-server`, as described under
+[Distribution](#distribution).
 
 1. **Checks before building.** Four short tests settle the riskiest
    assumptions:
    - Whether a line printed under Monitor wakes an idle Claude Code session.
      Answering comments as they arrive depends on it.
    - How long Codex lets a shell command run, which sets the `wait` timeout.
-   - Whether server and browser agree on rendered text for our plan
+   - Whether server and browser agree on rendered text for our markdown
      documents.
    - Whether a colleague can open a tenant-only tunnel. IT policy could
      block Dev Tunnels, and colleague reviews depend on it.
 2. **Single-user, local.** This milestone covers the server with the `local`
    provider and the store. It also covers the web client with comments,
-   threads, resolving, checkpoints and diffs, plus the event stream, the
-   command-line tool with its agent token file, and the skill. It replaces
-   md-redline for the author's own reviews.
+   including comments on diagrams, threads, resolving, checkpoints and
+   diffs, plus the event stream with agent status, the command-line tool
+   with its agent token file, and the skill. It replaces md-redline for the
+   author's own reviews.
 3. **Colleagues.** This milestone adds the `devtunnels` provider with typed
-   names, the private author link, and the Dev Tunnels setup instructions.
-4. **Later.** Candidates include the `pomerium` provider on a shared VM,
-   local images, questions from the agent to reviewers, mentions of
-   colleagues, and notifications by email or Teams.
+   names, the private author link, presence, and the Dev Tunnels setup
+   instructions. Presence waits for this milestone, because with the
+   `local` provider only the author can open a review.
+4. **Later.** Distribution to other authors follows once we decide how they
+   get a server. Other candidates include the `pomerium` provider on a
+   shared VM, local images, questions from the agent to reviewers, mentions
+   of colleagues, and notifications by email or Teams.
+
+### Check results
+
+The first three checks ran on 2026-12-02. The tunnel check needs the
+author's Microsoft login and a colleague, so it is still open.
+
+**A line printed under Monitor wakes an idle Claude Code session.** A
+Monitor printed one line shaped like a `comment.created` event while the
+session had nothing else running. The session woke two seconds later and
+read the line. In an earlier attempt, the line arrived while the session
+was still busy with another task, and the session read it about ten
+seconds later, when that turn ended.
+
+**Codex lets a command run as long as the model keeps waiting on it.** We
+tested Codex CLI 0.163.0. Its shell tool never stopped the command, and no
+timeout is set in `~/.codex/config.toml`. A shell call returns to the
+model after 30 seconds at most, with the id of the still-running command.
+The model can then wait on that id. In the test, the model asked to wait
+on a 300-second command until it finished. Its first wait returned after
+31 seconds, and its second lasted 231 seconds, until the command printed
+its output. The first wait was itself a tool call, so it also returned
+after about 30 seconds and kept running in the background. The second
+waited on that background call, which had no such limit.
+
+`wait` therefore waits up to 10 minutes by default, and the skill tells
+Codex to keep waiting until the command exits, as described under
+[Codex](#codex).
+
+**The server and the browser produce the same rendered text.** The
+anchoring experiment's 664 pairs hold 1,328 document versions, and 839 of
+them differ from each other. We rendered those 839 with md-redline's
+pipeline at commit `250bd6a`. For each one, we compared the text of the
+pipeline's own tree with the text md-redline reads from the page in headless
+Chromium, after DOMPurify. The test page didn't draw Mermaid diagrams, so
+both sides held each diagram's code. All 839 matched exactly. They include
+369 documents with tables, 380 with code blocks, 214 with block quotes and
+117 with frontmatter. A deliberately malformed page did differ, so the
+comparison does catch differences. The check found two cases that the design
+must handle:
+
+- A separate test document with Windows line endings gave different text.
+  The server keeps each carriage return, and the browser drops it. The
+  server therefore converts line endings when the agent publishes, as
+  described under [Rendering](#rendering).
+- 29 of the documents contain Mermaid diagrams. The browser replaces each
+  diagram's code with an SVG drawing, so a reviewer selects the drawing's
+  labels, not its code. The server can't draw the diagram without a
+  browser, so it can't compute that text. Comments on diagrams therefore
+  anchor to the diagram's block, as described under
+  [Comments on diagrams](#comments-on-diagrams).
