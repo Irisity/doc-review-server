@@ -84,16 +84,10 @@ checkpoint, anchor and source span. This plan adds one term:
   server and browser agree on rendered text for 839 documents. The fourth check, whether a
   colleague can open a tenant-only tunnel, is still open. It needs a colleague, and nothing in
   milestone 2 depends on it.
-- **Experiment and check harnesses** sit in a temporary folder on the author's machine, and no
-  repository tracks them:
-  - the anchoring experiment, `experiment.mjs`, with `build_corpus.py`, which builds its corpus of
-    664 version pairs from four local repositories;
-  - the text-parity harness, `server-side.ts`, `browser-entry.ts` and `compare.mjs`. It runs
-    inside a checkout of md-redline at `250bd6a`, with one added file, `pipeline-export.ts`, that
-    exports the pipeline's internals.
-
-  A temporary folder can be cleared, so phase 1 starts by copying both into the repository, and
-  then turns them into tests.
+- **The scripts behind milestone 1's measurements** were one-off, and no repository keeps them.
+  The design records their results. Phase 1 writes its own text-parity test and corpus builder,
+  because each script was under a hundred lines and checked md-redline's pipeline, not
+  doc-review's.
 - **The author's machine** runs Node.js 22.22.3. `node:sqlite` loads without a flag, and it prints
   an `ExperimentalWarning`. Claude Code reads skills from `~/.claude/skills/`, and Codex reads them
   from `~/.codex/skills/`. Both folders exist.
@@ -138,13 +132,12 @@ The list runs from the decision that shapes the most work to the one that shapes
    A user service that starts the server at login was considered and dropped for this milestone,
    because it needs the most setup and WSL runs systemd only when it is enabled.
 6. **The test corpus stays out of git.** The anchoring and text-parity tests read their corpus from
-   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus`, a port of `build_corpus.py`,
-   builds it from local checkouts of the four repositories. The corpus holds internal documents
-   from repositories with their own access rules, so copying them into this repository's history
-   would widen who can read them. A
-   small committed set of made-up documents covers the same cases, such as lists, block quotes,
-   tables, code blocks, frontmatter, Mermaid and Windows line endings. The corpus tests skip, and
-   say so, when the folder is missing.
+   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus` builds it from local checkouts
+   of the four repositories, by pairing consecutive committed versions of each markdown file. The
+   corpus holds internal documents from repositories with their own access rules, so copying them
+   into this repository's history would widen who can read them. A small committed set of made-up
+   documents covers the same cases, such as lists, block quotes, tables, code blocks, frontmatter,
+   Mermaid and Windows line endings. The corpus tests skip, and say so, when the folder is missing.
 7. **The browser loads Mermaid only for documents with a diagram.** `mermaid.min.js` weighs
    3.2 MB, or 0.87 MB gzipped. Most documents have no diagram, so the client imports Mermaid
    dynamically when the rendered document holds one.
