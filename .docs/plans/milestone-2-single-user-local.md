@@ -56,8 +56,8 @@ checkpoint, anchor and source span. This plan adds one term:
 
 ## What exists today
 
-- **This repository** holds only [the design](../../docs/design.md), in commits `cc5179f` and
-  `88658d1`. It has no code, no `package.json` and no remote.
+- **This repository** holds [the design](../../docs/design.md), this plan, an `AGENTS.md` and the
+  `rnd-workflow` submodule. It has no code, no `package.json` and no remote.
 - **md-redline** at commit `250bd6a` holds most of the code the design reuses. Its stack is React
   19, Vite 8, Hono 4, Tailwind 4, unified with remark and rehype, Mermaid 11 and DOMPurify, tested
   with Vitest 4 and Playwright. Its MIT licence allows copying with the notice. The reused files are
@@ -92,8 +92,8 @@ checkpoint, anchor and source span. This plan adds one term:
     inside a checkout of md-redline at `250bd6a`, with one added file, `pipeline-export.ts`, that
     exports the pipeline's internals.
 
-  Phase 1 brings both into this repository as tests. A temporary folder can be cleared, so they
-  get copied into the repository before phase 1 starts.
+  A temporary folder can be cleared, so phase 1 starts by copying both into the repository, and
+  then turns them into tests.
 - **The author's machine** runs Node.js 22.22.3. `node:sqlite` loads without a flag, and it prints
   an `ExperimentalWarning`. Claude Code reads skills from `~/.claude/skills/`, and Codex reads them
   from `~/.codex/skills/`. Both folders exist.
@@ -128,26 +128,36 @@ The list runs from the decision that shapes the most work to the one that shapes
    `~/.codex/skills/`, and it links `bin/doc-review` into `~/.local/bin/`, so the skill can call
    `doc-review` by name. This follows the design's rule that builders run from a
    clone until distribution is decided `(confirmed with user)`.
-5. **The test corpus stays out of git.** The anchoring and text-parity tests read their corpus from
-   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus` builds it from local checkouts of
-   the four repositories. The corpus holds internal documents from repositories with their own
-   access rules, so copying them into this repository's history would widen who can read them. A
+5. **`publish` starts the server when none is running** `(confirmed with user)`. When no server
+   answers at the address in the data directory, `publish` starts `bin/doc-review-server` detached
+   and waits until it answers. Every other command of the tool does the same, so a `watch` whose
+   server stopped brings it back. The detached server writes its log to `server.log` in the data
+   directory, and `publish` prints that path, so its output never disappears with the agent's
+   session. The server records its process id next to its address, and `doc-review-server stop`
+   stops it. Reviews then start the way md-redline's do, with nothing for the author to run first.
+   A user service that starts the server at login was considered and dropped for this milestone,
+   because it needs the most setup and WSL runs systemd only when it is enabled.
+6. **The test corpus stays out of git.** The anchoring and text-parity tests read their corpus from
+   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus`, a port of `build_corpus.py`,
+   builds it from local checkouts of the four repositories. The corpus holds internal documents
+   from repositories with their own access rules, so copying them into this repository's history
+   would widen who can read them. A
    small committed set of made-up documents covers the same cases, such as lists, block quotes,
    tables, code blocks, frontmatter, Mermaid and Windows line endings. The corpus tests skip, and
    say so, when the folder is missing.
-6. **The browser loads Mermaid only for documents with a diagram.** `mermaid.min.js` weighs
+7. **The browser loads Mermaid only for documents with a diagram.** `mermaid.min.js` weighs
    3.2 MB, or 0.87 MB gzipped. Most documents have no diagram, so the client imports Mermaid
    dynamically when the rendered document holds one.
-7. **Code highlighting uses `rehype-highlight`, in the browser only.** It wraps code tokens in
+8. **Code highlighting uses `rehype-highlight`, in the browser only.** It wraps code tokens in
    spans with classes and adds no text, which the design requires. Shiki was considered and
    dropped, because it carries a WebAssembly engine and writes inline styles, which the sanitizer
    would have to allow.
-8. **The anchor hint file is JSON keyed by comment id.** Each value is either
+9. **The anchor hint file is JSON keyed by comment id.** Each value is either
    `{"quote": "<new text>"}` or the string `"removed"`. For a comment on a diagram, the quote is the
    label's new text. The design says only what a hint contains, and the format was left to this
    milestone `(confirmed with user)`. The tool's help text and the skill define it. The tool rejects
    an unknown comment id or a malformed file before it uploads anything.
-9. **The version starts at 0.1.0.** The server and the tool share it, as the design's
+10. **The version starts at 0.1.0.** The server and the tool share it, as the design's
    [Versioning](../../docs/design.md#versioning) requires. `GET /api/version` and the
    `Doc-Review-Client` header exist from phase 2, so every later phase already has them.
 
@@ -179,18 +189,16 @@ The list runs from the decision that shapes the most work to the one that shapes
 - **Codex gets less testing than Claude Code.** Claude Code is the main agent `(confirmed with
   user)`. The end-to-end tests play the agent with a script, and only a manual run covers a real
   Codex session.
+- **A server that the tool started keeps running.** It runs until the author stops it with
+  `doc-review-server stop` or logs out, after the agent's session has ended. A crash shows only in
+  `server.log`, and the tool's next command starts a new server.
 - **A server restart closes every open watch.** `watch` reconnects with the same token and resumes
   from its cursor, as the design describes. Events written while `watch` reconnects wait in the
   store, so the only cost is the delay.
 
 ## Open questions
 
-1. **Should `doc-review publish` start the server when none is running?** md-redline starts itself
-   on demand, so an author never has to think about it. A server that an agent starts in the
-   background outlives the agent's session, though, and its logs go nowhere the author looks. The
-   design calls the server a separate program and says nothing either way. The answer changes
-   phase 2's `publish` command and the skill's first rule. Without auto-start, `publish` prints
-   the command that starts the server when it can't reach one.
+None.
 
 ## Proposed solution
 
@@ -234,8 +242,10 @@ compatibility test has anything to run against until the release after this mile
 The design's [Security](../../docs/design.md#security) section applies in full. In this milestone
 that means:
 
-- the server binds to `127.0.0.1` only, and `--provider` accepts only `local`;
-- the token file and the cookie key are readable only by the author's operating system account;
+- the server binds to `127.0.0.1` only, and `--provider` accepts only `local`. The tests add a
+  fake sign-in provider that the command line can't select;
+- the token file and the cookie key are readable only by the author's operating system account.
+  The key signs nothing until milestone 3 brings reviewer and owner cookies;
 - the Host check runs on every request, the `Sec-Fetch-Site` check on API paths, and the JSON
   body check on every method that changes state;
 - the server rejects a revision over 2 MB and a comment over 10 KB;
@@ -251,11 +261,12 @@ The server takes `--provider` with `local` as its only value, which is also the 
 `--port`, which defaults to 6380. Both the server and the tool read `DOC_REVIEW_DATA_DIR`, which
 defaults to `~/.local/share/doc-review-server/`. The tests also read `DOC_REVIEW_CORPUS`.
 Phase 2 adds a `README.md` to this repository that documents each of them, with the commands that
-build, start and link everything.
+build and start everything. Phase 4 adds the command that links the skill.
 
 ### Observability
 
-The server logs to standard output:
+The server logs to standard output, or to `server.log` in the data directory when the tool
+started it:
 
 - at startup, its address, provider, data directory and version;
 - one line per request with its method, path, status, time taken, and the `Doc-Review-Client`
@@ -283,21 +294,24 @@ can't swap.
    source-mapping test arrive here, with `scripts/build-corpus` and the committed documents. At the
    end, the parity test passes on the corpus.
 2. **Store, publish and reading.** Phase 2 builds the server with the `local` provider, the schema,
-   the events table and the data directory files. It adds the version endpoint, the client header,
-   the security checks and the size limits. The tool gets `publish`, with document names from the
-   repository and path, the unchanged-file skip, finding the review again, `--new` and `--note`. The
-   web client renders the latest revision and lets the author pick an older one. It adds code
+   the events table, the data directory files and `doc-review-server stop`. It adds the version
+   endpoint, the client header, the security checks and the size limits. The tool gets `publish`,
+   with document names from the repository and path, the unchanged-file skip, finding the review
+   again, starting the server when none runs, `--new` and `--note`. The web client renders the
+   latest revision and lets the author pick an older one. It adds code
    highlighting and Mermaid diagrams, loaded only when a document has one. The `README.md` arrives
    here. At the end, the author can publish a document and read any revision in the browser.
 3. **Comments and anchoring.** Phase 3 adds selection capture and the anchor the server stores,
    with its own offset and source span. It adds comments, replies, the **Send to agent** checkbox,
    editing and deleting until someone replies, resolving and reopening. Re-anchoring runs on every
    publish, with hints from `--anchors`, the diagram rules and the orphan retry. The tool gets
-   `comments`, `reply` and `resolve`. The anchoring corpus test arrives here. At the end, comments
+   `comments`, `reply` and `resolve`, which accept one of the review's files in place of its id, as
+   `publish` finds reviews. The anchoring corpus test arrives here. At the end, comments
    follow their text through new revisions, and the agent can answer them by hand with the tool.
 4. **The agent loop.** Phase 4 adds the event stream with `Last-Event-ID` and keepalives, agent
    status, `watch` and `wait` with their cursor, `--after` and the replay of outstanding work, and
-   `close`. It writes the skill and the script that links it. The web client gets the **Update the
+   `close`, which also accept a file in place of the review id. It writes the skill and the script
+   that links it. The web client gets the **Update the
    doc** button with its `publish.requested` event, the **Close review** button, and the read-only
    state of a closed review. At the end, the author reviews a real document with Claude Code
    watching, and runs one manual Codex review.
@@ -307,7 +321,7 @@ can't swap.
    replacing the text under the reader, and unsent comment drafts that survive switching to the
    new revision. At the end, milestone 2 is complete.
 
-Two ordering constraints hold. Source mapping in phase 1 comes before anchoring in phase 3. The
+Two more ordering constraints hold. Source mapping in phase 1 comes before anchoring in phase 3. The
 events table exists from phase 2, so every later change writes events from the start.
 
 ## Testing
@@ -327,7 +341,8 @@ them as follows:
   acts as several users. Resolving by others, and the rule that a comment can't be edited or
   deleted after a reply, therefore get tested before milestone 3 brings real colleagues.
 - **Command-line tests.** They cover document naming, the unchanged-file skip, finding the review
-  again, the hint file, the cursor, `--after`, the replay and the exact JSON lines.
+  again, a file in place of a review id, starting the server, the hint file, the cursor,
+  `--after`, the replay and the exact JSON lines.
 - **End-to-end tests.** Playwright drives two browsers as two reviewers, through the fake
   sign-in provider, while a script plays the agent through the tool. The tests run from
   publishing through comments, replies, a new revision and the diff.

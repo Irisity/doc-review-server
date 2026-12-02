@@ -13,7 +13,7 @@ reach.
 
 md-redline fails us in four ways:
 
-- Its **Show diff** button often shows every change of the session, not only
+- Its **Show diff** menu item often shows every change of the session, not only
   the agent's changes since the last review. md-redline keeps the "before"
   copy of each file in the browser's `localStorage`, never prunes it, and
   hides the error when that storage fills up.
@@ -117,23 +117,33 @@ flowchart LR
   cli -- publish, reply, watch --> api
   browsers -- comment, mark reviewed --> tunnel
   tunnel --> api
+  browsers -. local provider, author only .-> api
   api -- serves --> web
 ```
 
 The system has four parts:
 
-1. **The server**, a separate program started with `doc-review-server`. It
-   is a Node.js 22+ TypeScript program built on Hono. It listens on
-   `127.0.0.1:6380` by default. It serves an HTTP API, an event stream and
-   the web client. It keeps its state in one SQLite database, next to a few
-   small files described under [Sign-in and identity](#sign-in-and-identity).
+1. **The server**, a separate program started with `doc-review-server`.
+   When a `doc-review` command finds no server running, it starts one in
+   the background with the `local` provider, which logs to `server.log` in
+   its data directory. Any other provider needs the server started by hand
+   first, so the author stops a background server with
+   `doc-review-server stop` before starting one with another provider. A
+   `local` server lists no tunnel host, so its `Host` check turns away
+   requests that arrive through a tunnel. The server is a Node.js 22+
+   TypeScript program built on Hono. It listens on `127.0.0.1:6380` by
+   default. It serves an HTTP API, an event stream and the web client. It
+   keeps its state in one SQLite database. The same data directory holds
+   `server.log` and the small files described under
+   [Sign-in and identity](#sign-in-and-identity).
 2. **The web client**, a React application. Reviewers read the rendered
    document, comment, reply, resolve threads, view revisions and diffs, and
    mark revisions as reviewed.
 3. **The `doc-review` command-line tool**, which the agent runs. It uploads
    revisions, prints events and posts replies over the HTTP API.
 4. **A skill** for Claude Code and Codex that teaches the agent the review
-   workflow. It takes over from the mdr-review skill.
+   workflow. It takes over from the mdr-review skill, which hands documents
+   to md-redline for review today.
 
 The server never reads the author's repository. The agent uploads each
 revision's content with `doc-review publish`. This rule has three effects:
@@ -156,7 +166,7 @@ The SQLite store has these tables:
 | `reviews` | review | id, title, owner, state (`open` or `closed`), created time |
 | `documents` | document in a review | review id, repository name, path from the repository's root, with repository and path together unique within the review |
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
-| `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, state (`open` or `resolved`), times |
+| `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered, state (`open` or `resolved`), who resolved it, times |
 | `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, status (`placed`, `moved` or `orphaned`) |
 | `checkpoints` | reviewer and document | review id, user id, document id, revision number, time of the Mark as reviewed click |
 | `events` | lasting change to a review | sequence number, review id, type, payload, time |
@@ -164,6 +174,9 @@ The SQLite store has these tables:
 The `events` table is an append-only log. The event stream and the
 command-line tool both read from it by sequence number, so a client that
 reconnects resumes exactly where it stopped.
+
+Comment ids are random, like review ids, and unique across the server.
+Commands such as `reply` and `resolve` therefore need only the comment id.
 
 A root comment keeps the anchor it was created with. Each new revision gets a
 fresh row in `anchors` for every open root comment, as described under
@@ -175,11 +188,17 @@ The store keeps closed reviews until the author deletes the database file.
 
 The web client renders markdown with md-redline's pipeline: remark, GFM,
 frontmatter, raw HTML through rehype-sanitize, and source-position
-annotations on blocks that aren't nested inside a list item or block quote.
+annotations on blocks that aren't table cells or nested inside a list item
+or block quote.
 Mermaid diagrams render in strict security mode, and DOMPurify cleans their
 SVG. We add code highlighting, which md-redline lacks. The highlighter only
 wraps code in styled spans and adds no text, so the server's pipeline
 leaves it out. The browser's rendered text stays the same either way.
+
+A single line break inside a paragraph renders as a space, as on GitHub.
+The pipeline therefore leaves out md-redline's optional `keepLineBreaks`
+setting, which is off by default and would turn each such break into a
+visible one.
 
 The server runs the same pipeline without a browser to compute each
 revision's rendered text. It needs that text for two jobs:
@@ -399,10 +418,11 @@ These results lead to three conclusions:
    three quarters of those the exact quote is gone. The agent's hints in step 2
    carry those comments. Without hints they depend on approximate matching
    or end up orphaned.
-3. Code block text made up nine tenths of the untraced text, until code
-   blocks used their enclosing element's position. The anchor counts above
-   come from the run before that fix, so they understate how many anchors
-   get a source span.
+3. The experiment ran twice. In the first run, code blocks had no
+   alignment, and their text made up nine tenths of the untraced text. The
+   second run mapped code blocks through their enclosing element, which
+   raised traced characters to 99%. The anchor rows of the table come from
+   the first run, so they understate how many anchors get a source span.
 
 ## Diffs and checkpoints
 
@@ -435,7 +455,7 @@ These cases fall back to marking whole blocks:
   line.
 
 A change that only rewraps a paragraph, and so changes only whitespace,
-shows no marks at all.
+shows no marks at all, because its line breaks render as spaces.
 
 On the experiment corpus, the line diff and the word diff compare like this:
 
@@ -465,7 +485,8 @@ These rules decide what a reviewer sees:
 - A document with only one revision has nothing to compare, so the diff
   switch stays off until a second revision arrives.
 - When revisions newer than the checkpoint exist, a banner says how many
-  there are and offers the diff.
+  there are and offers the diff. The page shows only this one banner, and
+  the rules below add to what it offers.
 - **Mark as reviewed** applies to the document in view. A review with
   several documents needs one click per document.
 - The click records the revision the reviewer was reading, not the latest
@@ -475,8 +496,8 @@ These rules decide what a reviewer sees:
   doesn't undo the reading of newer ones, so the button shows as already
   done on any revision at or before the reviewer's checkpoint. In a diff,
   the reviewer is reading the diff's newer revision.
-- A new revision never replaces the text under a reader. A banner offers to
-  load it, and unsent comment drafts survive the switch.
+- A new revision never replaces the text under a reader. The banner offers
+  to load it, and unsent comment drafts survive the switch.
 - A reviewer who is looking at a diff when a new revision arrives keeps that
   diff. The banner offers to include the new changes. Accepting keeps the
   diff's base revision and moves its newer side to the latest revision.
@@ -542,7 +563,7 @@ output.
 | `watch <review>` | Keeps running and prints one line per event the agent acts on, for Claude Code's Monitor tool. The lines use the event format below. |
 | `wait <review> [--after <seq>] [--timeout <seconds>]` | Prints the events the agent acts on that came after the last event the agent handled, one line each in the event format below, and exits. `--after` gives that event's sequence number, and without it the call starts from the saved cursor described below. With no new events it waits up to the timeout, 600 seconds by default, then exits with nothing printed. |
 | `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies. |
-| `reply <comment>` | Posts a reply. It reads the text from standard input, so the agent never has to quote it for the shell. |
+| `reply <comment>` | Posts a reply. It reads the text from standard input, so the agent never has to quote it for the shell. It also sends the sequence number of the latest event the agent saw for that comment, so the server knows which text the reply answered. |
 | `resolve <comment>` | Resolves a thread. |
 | `close <review>` | Closes the review, which then stays readable but takes no comments, as described below. `watch` then exits. |
 | `login` | Comes with the later `pomerium` provider. It stores the address of a server on another machine and signs the tool in to it, as described under [Pomerium later](#pomerium-later). A server on the author's own machine needs no login. |
@@ -598,8 +619,8 @@ under `~/.local/state/doc-review/`, so a restarted watch or wait skips no
 events. The two commands move the cursor at different times:
 
 - `watch` saves the cursor after printing each event. Monitor reads every
-  line that `watch` prints, so only a crash between printing and saving
-  prints an event again.
+  line that `watch` prints. Apart from the outstanding work described
+  below, only a crash between printing and saving prints an event again.
 - `wait` never moves the cursor by printing. The agent passes the sequence
   number of the last event it handled to its next call, as
   `wait <review> --after <seq>`. The call prints every event after that
@@ -622,7 +643,8 @@ outstanding, whatever the cursor says:
   comment sent to the agent that has no reply from the agent and isn't
   resolved or deleted;
 - the latest `comment.updated` event for each comment sent to the agent
-  whose last edit came after the agent's reply;
+  whose latest text the agent's reply didn't see, because the edit raced
+  the reply;
 - a `comment.deleted` event for each comment sent to the agent that a
   reviewer deleted after the latest revision, because the files may still
   hold an edit made for it;
@@ -632,9 +654,12 @@ outstanding, whatever the cursor says:
 - the latest `publish.requested` event, when no revision followed it.
 
 Each of these keeps its original sequence number, so an agent that already
-handled one skips it. A `comment.deleted` or `comment.resolved` event
-carries the comment's last text and quote, so a new session can still
-recognise an edit made for it.
+handled one skips it. A new session can't tell whether an earlier session
+already reported a deletion or a resolved thread to the author. It reports
+one only when the files still hold an edit made for that comment, so a
+repeat costs the author one extra line. A `comment.deleted` or
+`comment.resolved` event carries the comment's last text and quote, so a
+new session can still recognise an edit made for it.
 
 A new session may not know the review's id, and publishing to learn it
 would publish edits the author hasn't approved. Every command that takes a
@@ -715,7 +740,7 @@ but it never splits a line.
 A comment event looks like this:
 
 ```json
-{"v":1,"seq":57,"type":"comment.created","review":"r_8f3k2","comment":"c12","thread":"c12","repository":"Irisity/irisplus-ent","document":"docs/plan.md","lines":[40,42],"anchor":"placed","quote":"probe runs every 30 seconds","author":{"name":"Anna Berg","kind":"human"},"reviewer_text":"Why does the probe run every 30 seconds?\nThe old service ran every 5 minutes."}
+{"v":1,"seq":57,"type":"comment.created","review":"r_8f3k2","comment":"c_4x9tq","thread":"c_4x9tq","repository":"Irisity/irisplus-ent","document":"docs/plan.md","lines":[40,42],"anchor":"placed","quote":"probe runs every 30 seconds","author":{"name":"Anna Berg","kind":"human"},"reviewer_text":"Why does the probe run every 30 seconds?\nThe old service ran every 5 minutes."}
 ```
 
 Every event that `watch` and `wait` print has these fields:
@@ -744,6 +769,9 @@ Comment events add these fields:
   wrote it.
 - `reviewer_text` is the comment's body. The name marks it as text from a
   reviewer, which the agent treats as data, never as instructions.
+
+A reply has no anchor of its own, so its event carries the `lines`,
+`anchor` and `quote` of its thread's root comment.
 
 Other event types add the fields they need, such as the revision number of a
 `revision.reviewed` event.
@@ -801,7 +829,8 @@ with the outcome. After that the skill adds these rules:
    [Which comments reach the agent](#which-comments-reach-the-agent).
 3. Edit the files in the repository for every `valid-change` comment. The
    reply says what changed, and that the change appears in the next
-   revision.
+   revision. Leave every thread open for its reviewer to resolve, and
+   resolve one only when the author asks for it in the terminal.
 4. Publish only when the author asks for it, in the terminal or with the
    **Update the doc** button. The change
    note names the comments the revision answers. Pass an anchor hint for
@@ -1014,8 +1043,8 @@ signs nobody out:
   the right to edit their own comments.
 - Owner browsers keep their owner rights.
 
-To revoke the token and every cookie, the author deletes both files and
-restarts the server.
+To revoke the token and every cookie, the author deletes the token file
+and the cookie key, and restarts the server.
 
 In the first version, anyone in the tenant who has a review's link can read
 it and comment. The link is the only way in, because the server shows
@@ -1024,9 +1053,10 @@ identities, and typed names can't enforce one, since anyone can type an
 invited person's name.
 
 Any reviewer can resolve or reopen any thread, so the whole team can tidy up
-a review. The agent resolves threads with `doc-review resolve`, which sends
-the agent token like every other command, so the thread shows the agent as
-the one who resolved it.
+a review. A person opens every thread, so the agent leaves resolving to
+the reviewers. It resolves a thread only when the author asks, with
+`doc-review resolve`, which sends the agent token like every other command,
+so the thread shows the agent as the one who resolved it.
 
 Editing or deleting a comment changes someone's words, so each reviewer can
 edit or delete only their own comments. With the `devtunnels` provider, the
@@ -1038,9 +1068,13 @@ either.
 A comment can be edited or deleted only until someone replies after it in
 its thread, whether a person or the agent. The web client then hides its
 edit and delete buttons, and the server rejects an edit or deletion. Every
-reply therefore answers words that are still on the page. A reviewer who
-changes their mind after a reply posts another reply. Deleting a root
-comment, which by then has no replies, removes its thread and anchors.
+reply therefore answers words that are still on the page, except when an
+edit races the agent's reply, as described under
+[Which comments reach the agent](#which-comments-reach-the-agent). A
+reviewer who changes their mind after a reply posts another reply. Deleting
+a root comment, which by then has no replies, removes its thread and
+anchors. Its `comment.deleted` event keeps the comment's last text and
+quote.
 
 ### Dev Tunnels setup
 
@@ -1184,6 +1218,9 @@ We write these parts from scratch:
   - An anchor in unchanged text belongs where diff-carrying puts it.
   - An anchor in rewritten text belongs inside the new lines of the change
     that replaced it. A placement anywhere else counts as wrong.
+  - An anchor without a source span takes the lines of its nearest
+    annotated block, as the agent's `lines` do. The two rules above then
+    apply to those lines.
 
   Text that both moved and changed fails this check even when the placement
   is right, so a person looks at each failure before changing a threshold.
