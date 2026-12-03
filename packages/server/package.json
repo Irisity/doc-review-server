@@ -2,5 +2,10 @@
   "name": "@doc-review/server",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@doc-review/core": "*",
+    "@hono/node-server": "1.19.19",
+    "hono": "4.13.23"
+  }
 }

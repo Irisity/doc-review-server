@@ -6,6 +6,7 @@ import { markdownFormat } from '@doc-review/core';
 import {
   CORPUS,
   MADE_UP_DOCUMENTS,
+  NO_CORPUS,
   readDocuments,
   type TestDocument,
 } from '../../core/test/documents';
@@ -77,7 +78,7 @@ describe('text parity on the made-up documents', () => {
 });
 
 describe.skipIf(!CORPUS)(
-  `text parity on the corpus${CORPUS ? '' : ' (skipped: DOC_REVIEW_CORPUS is not set)'}`,
+  `text parity on the corpus${CORPUS ? '' : ` (skipped: ${NO_CORPUS})`}`,
   () => {
     it('renders the same text on the server and in the browser for every document', async () => {
       const documents = readDocuments(CORPUS!);

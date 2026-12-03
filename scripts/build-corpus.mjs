@@ -10,8 +10,8 @@
 // every version.
 //
 // The corpus holds documents from repositories with their own access rules,
-// so the output folder must lie outside this repository. Point
-// DOC_REVIEW_CORPUS at it to run the corpus tests.
+// so the output folder must lie outside this repository. The tests read
+// ~/doc-review-corpus, or the folder that DOC_REVIEW_CORPUS names.
 //
 // Layout of the output folder:
 //   <repository>/<file path>/<NN>-<commit>/before.md
@@ -136,5 +136,5 @@ for (const repository of repositories.map((r) => resolve(r))) {
 mkdirSync(outputFolder, { recursive: true });
 writeFileSync(join(outputFolder, 'corpus.json'), JSON.stringify(summary, null, 2) + '\n');
 console.log(
-  `Wrote the corpus to ${outputFolder}. Set DOC_REVIEW_CORPUS=${outputFolder} to use it.`,
+  `Wrote the corpus to ${outputFolder}. The tests read ~/doc-review-corpus, or the folder that DOC_REVIEW_CORPUS names.`,
 );

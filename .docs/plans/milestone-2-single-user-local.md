@@ -145,7 +145,9 @@ The list runs from the decision that shapes the most work to the one that shapes
    run first. A user service that starts the server at login was considered and dropped for this
    milestone, because it needs the most setup and WSL runs systemd only when it is enabled.
 6. **The test corpus stays out of git.** The anchoring and text-parity tests read their corpus from
-   a folder that `DOC_REVIEW_CORPUS` names. `scripts/build-corpus.mjs` builds it from local
+   `~/doc-review-corpus`, or from the folder that `DOC_REVIEW_CORPUS` names when it is set. The
+   author never runs the tests, so the agent that changes the code must find the corpus with no
+   setup from the author `(confirmed with user)`. `scripts/build-corpus.mjs` builds it from local
    checkouts of the four repositories that the design's anchoring experiment used: `irisplus-ent`,
    `rnd-workflow`, `common-audit-log` and `go-common`. It takes the output folder and each
    checkout's path as arguments, and pairs consecutive committed versions of each markdown file. The
@@ -175,8 +177,9 @@ The list runs from the decision that shapes the most work to the one that shapes
 
 ## Assumptions
 
-- **Node.js 22 or newer.** The author's machine has 22.22.3. If an author has only Node 20, the
-  server and tool can't start, and `node:sqlite` would need replacing.
+- **Node.js 22.13 or newer.** `node:sqlite` loads without a flag from 22.13. The author's machine
+  has 22.22.3. If an author has only Node 20, the server and tool can't start, and `node:sqlite`
+  would need replacing.
 - **`node:sqlite` keeps its API.** Node calls it experimental. If a Node release changes the API,
   the store layer is the one place to adapt, because no other code touches SQLite directly.
 - **Claude Code's Monitor keeps its limits.** The design relies on a watch lasting at most 30
@@ -193,7 +196,7 @@ The list runs from the decision that shapes the most work to the one that shapes
   [milestones](../../docs/design.md#milestones) explain the split.
 - **The corpus tests run only where the corpus exists.** A change that breaks anchoring on a real
   document passes on a machine without the corpus. The committed documents cover the known cases,
-  and the author runs the corpus tests before committing a change to the core package, as
+  and the agent runs the corpus tests before it calls a change to the core package done, as
   [Testing](#testing) says.
 - **Codex gets less testing than Claude Code.** Claude Code is the main agent `(confirmed with
   user)`. The end-to-end tests play the agent with a script, and only a manual run covers a real
@@ -296,10 +299,10 @@ The server takes `--provider` with `local` as its only value, which is also the 
 `--port`, which defaults to 6380. Both the server and the tool read `DOC_REVIEW_DATA_DIR`, which
 defaults to `~/.local/share/doc-review-server/`. The tool reads `DOC_REVIEW_PORT`, which also
 defaults to 6380, and passes it as `--port` to a server it starts. The tool uses the server that
-`server.json` names whenever one answers there, so `DOC_REVIEW_PORT` matters only when the tool
-starts a server. The tests set both variables, the data directory to a temporary folder and the
+`server.json` names whenever one answers there and proves that it holds the agent token, so
+`DOC_REVIEW_PORT` matters only when the tool starts a server. The tests set both variables, the data directory to a temporary folder and the
 port to a free one, so their servers never collide with the author's own. The tests also read
-`DOC_REVIEW_CORPUS`.
+`DOC_REVIEW_CORPUS`, which overrides the corpus folder's default of `~/doc-review-corpus`.
 Phase 2 adds a `README.md` to this repository that documents each of them, with the commands that
 build and start everything. Phase 4 adds `scripts/link-skill.sh`, which links the skill and both launchers.
 
@@ -392,8 +395,9 @@ later phase, and phase 5 adds the diff to their run.
   marker cases removed.
 - **Text parity.** It runs from phase 1 on the committed documents, and on the corpus when
   present. The browser side runs in headless Chromium. Phase 2 turns code highlighting on in it.
-- **Corpus runs.** The author runs the corpus tests before committing any change to
-  `packages/core`, because they run only where the corpus exists.
+- **Corpus runs.** The agent runs the corpus tests before it calls any change to `packages/core`
+  done, because they run only where the corpus exists. `AGENTS.md` holds the rule, including how
+  to rebuild a missing corpus.
 - **Anchoring corpus.** It runs in phase 3, and it fails on any comment placed on wrong text.
 - **API tests.** They run against a server on a temporary data directory. A fake sign-in provider
   acts as several users. Resolving by others, and the rule that a comment can't be edited or

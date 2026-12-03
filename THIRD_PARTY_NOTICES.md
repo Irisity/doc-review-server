@@ -9,7 +9,7 @@ keeps it after any change. md-redline's licence follows the list of files.
 
 ### Copied files
 
-Paths on the left are md-redline's. Paths on the right are this repository's.
+Each entry names the md-redline code first and this repository's copy second.
 
 - `src/markdown/pipeline.ts` is `packages/core/src/markdown/pipeline.ts`. The
   copy has these changes:
@@ -38,6 +38,17 @@ Paths on the left are md-redline's. Paths on the right are this repository's.
 - `src/lib/sanitize-html.ts` and its test are
   `packages/web/src/lib/sanitize-html.ts` and its test. The test imports the
   pipeline from `@doc-review/core`.
+- `normalizeHostname` and the Host, `Sec-Fetch-Site` and JSON body checks in
+  `server/index.ts` are `packages/server/src/checks.ts`. The copy has these
+  changes:
+  - Each check is a Hono middleware of its own, and each error answer is a
+    Problem Details body.
+  - The Host check takes its extra host names from its caller, not from an
+    environment variable, and it expects the caller to normalize them with
+    `normalizeHostname` first.
+  - The JSON body check covers `PATCH` and `DELETE` as well as `POST` and
+    `PUT`, and it compares the media type exactly.
+  - The comments shrink to what these checks need.
 
 ### Licence
 

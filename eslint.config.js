@@ -19,6 +19,17 @@ export default defineConfig([
     languageOptions: { ecmaVersion: 2023, globals: globals.browser },
   },
   {
+    files: ['packages/server/src/**/*.ts', 'packages/cli/src/**/*.ts'],
+    ignores: ['packages/*/src/**/*.test.ts'],
+    extends: [js.configs.recommended, tseslint.configs.recommended],
+    languageOptions: { ecmaVersion: 2023, globals: globals.node },
+  },
+  {
+    files: ['bin/*.mjs', 'bin/doc-review', 'bin/doc-review-server'],
+    extends: [js.configs.recommended],
+    languageOptions: { ecmaVersion: 2023, sourceType: 'module', globals: globals.node },
+  },
+  {
     files: [
       'packages/*/src/**/*.test.ts',
       'packages/*/test/**/*.ts',

@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// Runs the built doc-review tool from this clone. Node resolves a symbolic
+// link to this script, so it finds the built code from a link in ~/.local/bin
+// too.
+import { importBundle, preflight } from './preflight.mjs';
+
+preflight('doc-review');
+
+await importBundle(new URL('../packages/cli/dist/doc-review.mjs', import.meta.url));

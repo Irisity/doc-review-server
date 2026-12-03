@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"],
+    // The tests import the launchers' preflight check, which is JavaScript
+    // with JSDoc types.
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["src", "test"]
+}

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
 export interface TestDocument {
@@ -11,8 +12,26 @@ export interface TestDocument {
 /** The folder of made-up documents committed with the repository. */
 export const MADE_UP_DOCUMENTS = resolve(import.meta.dirname, '../../../test-documents');
 
-/** The corpus folder that `DOC_REVIEW_CORPUS` names, or undefined when unset. */
-export const CORPUS = process.env.DOC_REVIEW_CORPUS || undefined;
+/** Where the tests look for the corpus when `DOC_REVIEW_CORPUS` is unset. */
+export const DEFAULT_CORPUS = join(homedir(), 'doc-review-corpus');
+
+/**
+ * The corpus folder, or undefined when the tests have none.
+ *
+ * - When `DOC_REVIEW_CORPUS` is set, the tests use the folder it names. A
+ *   folder that doesn't exist then fails the corpus tests, because someone
+ *   asked for it.
+ * - Otherwise the tests use `~/doc-review-corpus` when that folder exists.
+ */
+export function findCorpus(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.DOC_REVIEW_CORPUS) return env.DOC_REVIEW_CORPUS;
+  return existsSync(DEFAULT_CORPUS) ? DEFAULT_CORPUS : undefined;
+}
+
+export const CORPUS = findCorpus();
+
+/** Why the corpus tests skip, for their names and the warning at the start of a run. */
+export const NO_CORPUS = `no corpus: DOC_REVIEW_CORPUS is unset and ${DEFAULT_CORPUS} does not exist`;
 
 function markdownFiles(folder: string): string[] {
   return readdirSync(folder, { recursive: true, withFileTypes: true })

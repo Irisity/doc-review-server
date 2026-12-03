@@ -52,7 +52,7 @@ Before adding or changing any HTTP endpoint, read and follow `deps/rnd-workflow/
 - Before writing code that handles requests, credentials, secrets or reviewer text that reaches
   the agent, read and follow `deps/rnd-workflow/docs/security.md` and the design's Security
   section.
-- The code needs Node.js 22 or newer.
+- The code needs Node.js 22.13 or newer.
 - Document every option and environment variable that the server or the tool reads in
   `README.md`, in the same change that adds or changes it.
 
@@ -63,10 +63,19 @@ md-redline's copyright and permission notice at the top of each copied file, and
 copied file.
 
 ## Test corpus
-Tests that check anchoring and rendered text against real documents read them from the folder that
-`DOC_REVIEW_CORPUS` names, outside the repository. Those documents come from other Irisity
-repositories with their own access rules, so never commit the corpus or any document from it.
-Commit made-up documents to cover a new case.
+Tests that check anchoring and rendered text against real documents read them from
+`~/doc-review-corpus`, outside the repository. `DOC_REVIEW_CORPUS` overrides that folder when it is
+set. Those documents come from other Irisity repositories with their own access rules, so never
+commit the corpus or any document from it. Commit made-up documents to cover a new case.
+
+The author never runs the tests, so you run the corpus tests whenever they are needed:
+- Before you call any change to `packages/core` done, run `npm test`, and check in its output that
+  the corpus tests ran. A corpus test that skipped has "skipped: no corpus" in its name.
+- When `DOC_REVIEW_CORPUS` is unset and `~/doc-review-corpus` is missing, rebuild it with
+  `node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi/rnd-workflow ~/innovi/common-audit-log ~/innovi/go-common`.
+- When `DOC_REVIEW_CORPUS` is set and names a missing folder, rebuild the corpus into that folder
+  with the same command, giving that folder as the first argument.
+- If you cannot rebuild it, say so, and do not call the change done.
 
 ## Branches, commits and pull requests
 - This repository has no Jira project. Every commit and pull request uses the no-ticket form that

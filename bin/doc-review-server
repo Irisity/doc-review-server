@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// Runs the built doc-review server from this clone. Node resolves a symbolic
+// link to this script, so it finds the built code from a link in ~/.local/bin
+// too.
+import { importBundle, preflight } from './preflight.mjs';
+
+preflight('doc-review-server');
+
+// node:sqlite prints an ExperimentalWarning on every start. The server knows
+// the API is experimental, and keeps every use of it in one file, so the
+// warning tells the author nothing.
+const emitWarning = process.emitWarning;
+process.emitWarning = function (warning, ...rest) {
+  const message = typeof warning === 'string' ? warning : warning.message;
+  const type = typeof rest[0] === 'string' ? rest[0] : (rest[0]?.type ?? warning.name);
+  if (type === 'ExperimentalWarning' && /SQLite/i.test(message)) return;
+  return emitWarning.call(process, warning, ...rest);
+};
+
+await importBundle(new URL('../packages/server/dist/doc-review-server.mjs', import.meta.url));

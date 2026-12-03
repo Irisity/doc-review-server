@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-02.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-03.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -133,7 +133,7 @@ The system has four parts:
    While an agent is watching, its `watch` starts the `local` server again,
    so the author first tells the agent to stop watching. A
    `local` server lists no tunnel host, so its `Host` check turns away
-   requests that arrive through a tunnel. The server is a Node.js 22+
+   requests that arrive through a tunnel. The server is a Node.js 22.13+
    TypeScript program built on Hono. It listens on `127.0.0.1`, on port
    6380 by default. It serves an HTTP API, an event stream and the web client. It
    keeps its state in one SQLite database. The same data directory holds
@@ -908,6 +908,49 @@ The author decides when to publish, so the author sees every edit before
 reviewers do. Reviewers also get a stable document while they read. In
 return, reviewers wait for the author between revisions.
 
+## HTTP API
+
+The tool and the web client reach the server through the endpoints below.
+The rest of milestone 2 adds endpoints for comments and replies, checkpoints,
+closing a review, the **Update the doc** request and the event stream, and each
+joins this table in the change that builds it.
+The re-anchoring hints that `doc-review publish --anchors` sends join the
+publish body in the change that builds re-anchoring.
+
+| Endpoint | Who calls it | What it does |
+| --- | --- | --- |
+| `GET /api/version` | the tool, once per command | Returns the server's version and the oldest tool version it supports, such as `{"version": "0.1.0", "clientVersions": {"min": "0.1.0"}}`. A request with a `Doc-Review-Nonce` header also gets a `tokenProof` field, the lowercase hex HMAC-SHA256 of the header's value, keyed with the agent token. The server leaves `tokenProof` out when the nonce is empty or longer than 256 characters. A request without the header gets the answer above, unchanged. |
+| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "note"?, "files": [{"repository", "path", "content"}]}`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
+| `GET /api/v1/reviews/{id}` | the web client | Returns the review's title and state, and its documents, each with its list of revisions. |
+| `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. |
+| `GET /r/{id}` | a reviewer's browser | Serves the web client's page for the review. |
+
+The tool sends the agent token as `Authorization: Bearer <token>`. A
+publish without it gets 401.
+
+Every error answer under `/api` is a Problem Details body, as RFC 9457
+defines it, with the type `application/problem+json`. The checks that run on
+every path also answer with Problem Details outside `/api`, and so does a 500.
+These are the Host check, the JSON body check and the request size limit.
+Other errors outside `/api` are plain text, such as the 503 that
+`GET /r/{id}` gives while the web client is not built. A 400 that rejects particular parameters,
+such as fields of the request body or the `Doc-Review-Client` header, names
+each one in `invalidParams`. A 400 that refuses the whole request names none.
+Examples are a Host header that names a host the server does not serve, and a
+body that is not JSON. These statuses carry a meaning of their own:
+
+- 413 means a revision is over 2 MB, or the whole request is over 32 MB. For
+  a revision over 2 MB, `invalidParams` names the file.
+- 426 means the server no longer supports the tool's version, as described
+  under [Versioning](#versioning).
+- 415 means a request that changes state did not send
+  `Content-Type: application/json`.
+
+Review, document and comment ids carry 128 random bits, such as
+`r_` followed by 26 characters. Under the `devtunnels` provider, a review's
+link is the only thing that keeps people outside the review out, so a review
+id must be unguessable.
+
 ## Versioning
 
 The server gets upgraded on its own schedule, while agents may still run
@@ -935,7 +978,7 @@ These rules keep older tools working:
    use before dropping one.
 5. Every release builds the server and the tool from one commit, so both
    carry the same version number. `GET /api/version` returns the server's
-   version and the range of tool versions it supports. It stays outside
+   version and the oldest tool version it supports. It stays outside
    the versioned paths, so every tool version can reach it. The tool checks
    it once per command. It prints a warning when the server's version is
    newer than its own, because a newer tool then exists. It stops with an
@@ -944,7 +987,8 @@ These rules keep older tools working:
    body names the command that updates the tool. Once the tool is
    distributed, that command is the submodule update described under
    [Distribution](#distribution). Before then, it is a pull of the
-   `doc-review-server` clone the tool runs from.
+   `doc-review-server` clone the tool runs from, followed by `npm run build`
+   in that clone.
 7. Each event carries a format version in its `v` field. A new event format
    version follows the same rules as a new API version.
 
@@ -970,7 +1014,7 @@ repository already mounts as a git submodule at `deps/rnd-workflow`. In
 Claude Code, a SessionStart hook in each product repository updates that
 submodule to the newest `rnd-workflow` main. Every Claude Code session
 therefore starts with the newest tool, and nobody installs the tool. Each
-user still needs Node.js 22 or newer, as described below. Codex has no such
+user still needs Node.js 22.13 or newer, as described below. Codex has no such
 hook. Each product repository's `AGENTS.md` therefore tells the agent to run
 `git submodule update --init --remote --checkout deps/rnd-workflow` at the
 start of every session, so Codex sessions get the newest tool too. Most of
@@ -997,7 +1041,7 @@ The tool ships as one JavaScript file. None of its files exist in
   The file should stay well under one megabyte.
 - The bundle sits at `tools/doc-review/doc-review.mjs` in `rnd-workflow`, and
   the skill at `skills/doc-review/`.
-- The tool needs Node.js 22 or newer. A small launcher script,
+- The tool needs Node.js 22.13 or newer. A small launcher script,
   `tools/doc-review/doc-review`, checks for Node first and prints install
   instructions when it is missing. The skill runs the tool through
   `deps/rnd-workflow/tools/doc-review/doc-review`.
@@ -1099,7 +1143,9 @@ directory, which is `~/.local/share/doc-review-server/` by default. To use
 another directory, the author sets the `DOC_REVIEW_DATA_DIR` environment
 variable, which both the server and the tool read. At each start the server
 also writes its own address to that directory, so the tool finds a server
-started on another `--port`. The tool therefore needs no setup. The server
+started on another `--port`. The tool therefore needs no setup. When the tool
+starts a server itself, it starts it on the port that the `DOC_REVIEW_PORT`
+environment variable names, or on 6380 when the variable is unset. The server
 signs its reviewer and owner cookies with a key that it also keeps in that
 directory, so nobody can forge another reviewer's id or owner rights.
 
@@ -1232,6 +1278,16 @@ this provider.
   the body only on `POST` and `PUT`, so the server extends that check to
   every method that changes state, including the ones that edit and delete
   comments.
+- **Agent token.** The tool sends the agent token only to a server that has
+  proved it holds the token. A `server.json` that a crash left behind can name
+  an address that an unrelated process now holds, and that process cannot
+  compute the proof. Before the tool uses the server that `server.json`
+  records, it sends `GET /api/version` with a `Doc-Review-Nonce` header that
+  holds 32 random bytes in hex. It then checks that `tokenProof` in the answer
+  is the HMAC-SHA256 of that nonce, keyed with the token it read from the data
+  directory. A missing or wrong proof means no server is recorded. The tool
+  then starts its own server on `DOC_REVIEW_PORT`, which fails with the
+  port-in-use error when the other process holds that port.
 - **Limits.** A revision may hold at most 2 MB and a comment at most 10 KB.
   The server doesn't limit how often anyone writes. It is an internal tool,
   and only colleagues in the company's tenant can reach it.

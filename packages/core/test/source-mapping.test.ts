@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { markdownFormat } from '../src/markdown/plugin';
-import { CORPUS, MADE_UP_DOCUMENTS, readDocuments } from './documents';
+import { CORPUS, MADE_UP_DOCUMENTS, NO_CORPUS, readDocuments } from './documents';
 import { checkTrace } from './source-check';
 
 // Each traced character must come from source characters that render as it.
@@ -48,7 +48,7 @@ describe('source mapping on the made-up documents', () => {
 });
 
 describe.skipIf(!CORPUS)(
-  `source mapping on the corpus${CORPUS ? '' : ' (skipped: DOC_REVIEW_CORPUS is not set)'}`,
+  `source mapping on the corpus${CORPUS ? '' : ` (skipped: ${NO_CORPUS})`}`,
   () => {
     it('traces every character to source that renders as it, and nearly all text', () => {
       let visible = 0;
