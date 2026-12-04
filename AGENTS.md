@@ -57,25 +57,19 @@ Before adding or changing any HTTP endpoint, read and follow `deps/rnd-workflow/
   `README.md`, in the same change that adds or changes it.
 
 ## Code copied from md-redline
-When you copy code from md-redline, take it from commit `250bd6a`, which is MIT-licensed. Keep
-md-redline's copyright and permission notice at the top of each copied file, and list the file in
-`THIRD_PARTY_NOTICES.md`, with each change the copy makes. Keep the notice when you change a
-copied file, and update its entry in `THIRD_PARTY_NOTICES.md`.
+Before you copy code from md-redline or change a copied file, read and follow the md-redline
+section of `THIRD_PARTY_NOTICES.md`.
 
 ## Test corpus
-Tests that check anchoring and rendered text against real documents read them from
-`~/doc-review-corpus`, outside the repository. `DOC_REVIEW_CORPUS` overrides that folder when it is
-set. Those documents come from other Irisity repositories with their own access rules, so never
-commit the corpus or any document from it. Commit made-up documents to cover a new case.
+The corpus tests read real documents from other Irisity repositories, which have their own access
+rules. Never commit the corpus or any document from it. Commit made-up documents to cover a new
+case.
 
-The repository's owner never runs the tests and relies on agents to run them, so you run the corpus tests whenever they are needed:
-- Before you call any change to `packages/core` or `packages/web` done, run `npm test`, and check in its output that
-  the corpus tests ran. A corpus test that skipped has "skipped: no corpus" in its name.
-- When `DOC_REVIEW_CORPUS` is unset and `~/doc-review-corpus` is missing, rebuild it with
-  `node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi/rnd-workflow ~/innovi/common-audit-log ~/innovi/go-common`.
-- When `DOC_REVIEW_CORPUS` is set and names a missing folder, rebuild the corpus into that folder
-  with the same command, giving that folder as the first argument.
-- If you cannot rebuild it, say so, and do not call the change done.
+The repository's owner never runs the tests and relies on agents to run them. Before you call any
+change to `packages/core` or `packages/web` done, run `npm test`, and check in its output that the
+corpus tests ran. A corpus test that skipped has "skipped: no corpus" in its name. When the corpus
+folder is missing, build it as the Develop section of `README.md` describes. If you cannot build
+it, say so, and do not call the change done.
 
 ## Branches, commits and pull requests
 - This repository has no Jira project. Every commit and pull request uses the no-ticket form that

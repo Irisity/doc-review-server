@@ -7,6 +7,10 @@ Some files in this repository are copied from
 copied file keeps md-redline's copyright and permission notice at its top, and
 keeps it after any change. md-redline's licence follows the list of files.
 
+A new copy comes from that commit too, which is MIT-licensed. Each copied file
+has an entry in the list below that names every change the copy makes. A change
+to a copied file updates its entry.
+
 ### Copied files
 
 Each entry names the md-redline code first and this repository's copy second.
