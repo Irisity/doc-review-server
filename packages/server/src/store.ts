@@ -9,6 +9,7 @@ import type {
   LoggedEvent,
   ThreadState,
 } from './comments';
+import type { EventRecord } from './events';
 import type { User } from './user';
 import type {
   DocumentName,
@@ -146,14 +147,6 @@ export interface RevisionRecord extends RevisionSummary {
   sha256: string;
 }
 
-export interface EventRecord {
-  seq: number;
-  reviewId: string;
-  type: string;
-  payload: Record<string, unknown>;
-  createdAt: string;
-}
-
 type Row = Record<string, unknown>;
 
 /**
@@ -162,6 +155,9 @@ type Row = Record<string, unknown>;
  */
 export class Store implements PublishStore, CommentStore {
   private readonly db: DatabaseSync;
+  /** The reviews that got events in the transaction that runs now. */
+  private pendingReviews: Set<string> | null = null;
+  private readonly commitListeners = new Set<(reviewIds: ReadonlySet<string>) => void>();
 
   /**
    * Open the store at `path`, or `:memory:` for a store that lives only as
@@ -208,13 +204,25 @@ export class Store implements PublishStore, CommentStore {
     this.db.close();
   }
 
+  /**
+   * Call `listener` with the ids of the reviews that got events, each time
+   * those events are committed. A listener must not throw. Returns a function
+   * that removes the listener.
+   */
+  onEventsCommitted(listener: (reviewIds: ReadonlySet<string>) => void): () => void {
+    this.commitListeners.add(listener);
+    return () => this.commitListeners.delete(listener);
+  }
+
   /** `work` must be synchronous and must not call `transaction` again. */
   transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
+    const reviews = new Set<string>();
+    this.pendingReviews = reviews;
+    let result: T;
     try {
-      const result = work();
+      result = work();
       this.db.exec('COMMIT');
-      return result;
     } catch (error) {
       try {
         this.db.exec('ROLLBACK');
@@ -222,7 +230,16 @@ export class Store implements PublishStore, CommentStore {
         // SQLite may already have rolled the transaction back, as it does after SQLITE_FULL.
       }
       throw error;
+    } finally {
+      this.pendingReviews = null;
     }
+    this.announce(reviews);
+    return result;
+  }
+
+  private announce(reviewIds: ReadonlySet<string>): void {
+    if (reviewIds.size === 0) return;
+    for (const listener of this.commitListeners) listener(reviewIds);
   }
 
   saveUser(user: User): void {
@@ -269,6 +286,10 @@ export class Store implements PublishStore, CommentStore {
 
   setReviewState(id: string, state: ReviewState): void {
     this.db.prepare('UPDATE reviews SET state = ? WHERE id = ?').run(state, id);
+  }
+
+  setReviewTitle(id: string, title: string): void {
+    this.db.prepare('UPDATE reviews SET title = ? WHERE id = ?').run(title, id);
   }
 
   findDocument(reviewId: string, name: DocumentName): DocumentRecord | undefined {
@@ -563,11 +584,26 @@ export class Store implements PublishStore, CommentStore {
     return row !== undefined;
   }
 
+  /**
+   * Append an event to the review's log, and return its sequence number.
+   * Listeners hear of it once its transaction commits, or at once outside a
+   * transaction.
+   */
   appendEvent(reviewId: string, type: string, payload: object, at: string): number {
     const result = this.db
       .prepare('INSERT INTO events (review_id, type, payload, created_at) VALUES (?, ?, ?, ?)')
       .run(reviewId, type, JSON.stringify(payload), at);
+    if (this.pendingReviews) this.pendingReviews.add(reviewId);
+    else this.announce(new Set([reviewId]));
     return Number(result.lastInsertRowid);
+  }
+
+  /** The sequence number of the review's latest event, or 0 when it has none. */
+  lastSeq(reviewId: string): number {
+    const row = this.db
+      .prepare('SELECT MAX(seq) AS seq FROM events WHERE review_id = ?')
+      .get(reviewId) as Row;
+    return (row.seq as number | null) ?? 0;
   }
 
   /** The review's events after sequence number `after`, oldest first. */

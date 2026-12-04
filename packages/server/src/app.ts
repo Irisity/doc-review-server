@@ -15,6 +15,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AnchorHint, Selection } from '@doc-review/core';
+import { AgentStatus } from './agent-status';
 import { Anchoring, type AnchorRecord } from './anchors';
 import { fetchSiteCheck, hostCheck, jsonBodyCheck } from './checks';
 import {
@@ -25,15 +26,21 @@ import {
   type NewReply,
   type NewRootComment,
 } from './comments';
+import { addEventRoutes, EventHub } from './event-routes';
+import { liveEventView } from './events';
 import { randomId } from './ids';
 import { problem, type InvalidParam } from './problem';
 import type { SignInProvider } from './provider';
 import type { User } from './user';
 import { publish, PublishError, type PublishFile, type PublishRequest } from './publish';
+import { closeReview, requestPublish, ReviewError } from './reviews';
 import type { Store } from './store';
 
 /** The oldest `doc-review` tool this server supports. */
 export const MIN_CLIENT_VERSION = '0.1.0';
+
+/** The longest title a review may have, in characters. */
+export const MAX_TITLE_LENGTH = 200;
 
 /** The largest request body the server reads, across all files of one publish. */
 export const MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -52,6 +59,8 @@ export interface AppOptions {
   /** Receives one line per request and one per error. Defaults to standard output. */
   log?: (line: string) => void;
   now?: () => Date;
+  /** How often the event stream sends a keepalive comment. Tests shorten it. */
+  keepaliveMs?: number;
 }
 
 /**
@@ -161,6 +170,30 @@ export function createApp(options: AppOptions): Hono {
   const now = options.now ?? (() => new Date());
   const anchoring = new Anchoring(store, markdownFormat);
   const comments = new Comments({ store, anchoring, now, newId: () => randomId('c') });
+  const hub = new EventHub();
+  store.onEventsCommitted((reviewIds) => {
+    for (const id of reviewIds) hub.logged(id);
+  });
+  const agentStatus = new AgentStatus({
+    now,
+    onChange: (reviewId, status) =>
+      hub.live(reviewId, liveEventView(reviewId, 'agent.status', { ...status })),
+  });
+
+  /**
+   * Count the request as the agent's while it runs, when it carries the
+   * agent token and names a review, so the page shows the agent as watching.
+   * Returns the function to call when the request ends.
+   */
+  function agentRequest(c: Context, reviewId: string | undefined): () => void {
+    if (!reviewId || !agent(c)) return () => {};
+    return agentStatus.startRequest(reviewId);
+  }
+
+  /** The review that holds the comment, when the comment exists. */
+  function reviewOfComment(commentId: string): string | undefined {
+    return store.getComment(commentId)?.reviewId;
+  }
 
   /** Read a JSON body, or answer 400 when it isn't JSON. */
   async function jsonBody(c: Context): Promise<{ body: unknown } | { error: Response }> {
@@ -264,6 +297,7 @@ export function createApp(options: AppOptions): Hono {
       id: review.id,
       title: review.title,
       state: review.state,
+      owner: { id: review.owner, name: store.userName(review.owner) ?? review.owner },
       createdAt: review.createdAt,
       url: reviewUrl(review.id),
       documents: store.listDocuments(review.id).map((document) => ({
@@ -332,6 +366,7 @@ export function createApp(options: AppOptions): Hono {
     if (!reader(c)) return problem(c, 401, 'Sign-in required', 'The request names no user.');
     const review = store.getReview(c.req.param('id'));
     if (!review) return reviewNotFound(c);
+    agentRequest(c, review.id)();
     const all = store.listComments(review.id);
     const anchors = store.anchorsOfReview(review.id);
     const latestSeqs = store.latestCommentEvents(review.id);
@@ -397,22 +432,31 @@ export function createApp(options: AppOptions): Hono {
 
   app.post('/api/v1/comments/:id/replies', (c) =>
     commentChange(c, async (who) => {
-      const parsed = await jsonBody(c);
-      if ('error' in parsed) return parsed.error;
-      const request = parseReply(parsed.body, who.kind);
-      if ('invalid' in request) {
-        return problem(
-          c,
-          400,
-          'Invalid request',
-          'The request has invalid parameters.',
-          request.invalid,
-        );
+      const done = agentRequest(c, reviewOfComment(c.req.param('id')));
+      try {
+        return await replyTo(c, who, c.req.param('id'));
+      } finally {
+        done();
       }
-      const reply = comments.reply(who, c.req.param('id'), request.reply);
-      return c.json({ id: reply.id, thread: reply.threadId }, 201);
     }),
   );
+
+  async function replyTo(c: Context, who: Actor, commentId: string): Promise<Response> {
+    const parsed = await jsonBody(c);
+    if ('error' in parsed) return parsed.error;
+    const request = parseReply(parsed.body, who.kind);
+    if ('invalid' in request) {
+      return problem(
+        c,
+        400,
+        'Invalid request',
+        'The request has invalid parameters.',
+        request.invalid,
+      );
+    }
+    const reply = comments.reply(who, commentId, request.reply);
+    return c.json({ id: reply.id, thread: reply.threadId }, 201);
+  }
 
   app.patch('/api/v1/comments/:id', (c) =>
     commentChange(c, async (who) => {
@@ -447,8 +491,13 @@ export function createApp(options: AppOptions): Hono {
 
   app.post('/api/v1/comments/:id/resolve', (c) =>
     commentChange(c, (who) => {
-      const root = comments.resolve(who, c.req.param('id'));
-      return c.json({ thread: root.id, state: root.state });
+      const done = agentRequest(c, reviewOfComment(c.req.param('id')));
+      try {
+        const root = comments.resolve(who, c.req.param('id'));
+        return c.json({ thread: root.id, state: root.state });
+      } finally {
+        done();
+      }
     }),
   );
 
@@ -458,6 +507,41 @@ export function createApp(options: AppOptions): Hono {
       return c.json({ thread: root.id, state: root.state });
     }),
   );
+
+  /** Run a change to a review, and turn a refusal into its status. */
+  function reviewChange(c: Context, change: (who: Actor) => Response): Response {
+    const who = actor(c);
+    if (!who) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    try {
+      return change(who);
+    } catch (error) {
+      if (!(error instanceof ReviewError)) throw error;
+      switch (error.kind) {
+        case 'review-not-found':
+          return problem(c, 404, 'Not found', error.message);
+        case 'forbidden':
+          return problem(c, 403, 'Not allowed', error.message);
+        case 'review-closed':
+          return problem(c, 409, 'Review closed', error.message);
+      }
+    }
+  }
+
+  app.post('/api/v1/reviews/:id/close', (c) =>
+    reviewChange(c, (who) => {
+      const review = closeReview(store, who, c.req.param('id'), now());
+      return c.json({ id: review.id, state: review.state });
+    }),
+  );
+
+  app.post('/api/v1/reviews/:id/publish-requests', (c) =>
+    reviewChange(c, (who) => {
+      requestPublish(store, who, c.req.param('id'), now());
+      return c.body(null, 202);
+    }),
+  );
+
+  addEventRoutes(app, { store, hub, agentStatus, agent, reader, keepaliveMs: options.keepaliveMs });
 
   app.all('/api/*', (c) => problem(c, 404, 'Not found', 'No such endpoint exists.'));
 
@@ -666,7 +750,7 @@ export function parsePublishRequest(
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { invalid: [{ name: 'body', reason: 'Must be a JSON object.' }] };
   }
-  const { review, new: newReview, note, files, anchors } = body as Record<string, unknown>;
+  const { review, new: newReview, title, note, files, anchors } = body as Record<string, unknown>;
   let hints: Map<string, AnchorHint> | undefined;
   if (anchors !== undefined) {
     const parsed = parseHints(anchors);
@@ -681,6 +765,15 @@ export function parsePublishRequest(
   }
   if (review !== undefined && newReview === true) {
     invalid.push({ name: 'new', reason: 'Cannot be true when review is given.' });
+  }
+  if (
+    title !== undefined &&
+    (typeof title !== 'string' || title.trim() === '' || title.length > MAX_TITLE_LENGTH)
+  ) {
+    invalid.push({
+      name: 'title',
+      reason: `Must be text that is not blank, of at most ${MAX_TITLE_LENGTH} characters.`,
+    });
   }
   if (note !== undefined && (typeof note !== 'string' || note.trim() === '')) {
     invalid.push({ name: 'note', reason: 'Must be text that is not blank.' });
@@ -735,6 +828,7 @@ export function parsePublishRequest(
     request: {
       ...(review !== undefined && { reviewId: review as string }),
       newReview: newReview === true,
+      ...(title !== undefined && { title: title as string }),
       ...(note !== undefined && { note: note as string }),
       files: parsedFiles,
       ...(hints && { anchors: hints }),

@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-03.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-04.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -578,6 +578,9 @@ These rules decide what a reviewer sees:
   list's order, and say which document of how many is in view.
 - A revision picker shows the revision in view. Each entry shows the
   revision number, time and the agent's change note.
+- A comment from the agent shows "Agent" as its author. The agent acts
+  under the author's account, so the author's name would make its replies
+  read as the author's own.
 - A switch toggles between the full document and the diff, as md-redline's
   **Show diff** menu item does.
 - In the diff, the picker becomes two pickers, read as "Compare [older]
@@ -665,6 +668,9 @@ it is busy now. The server decides that from the agent's own requests:
 
 Each change goes out as an `agent.status` event, and the page shows either
 "Agent watching since" or "Agent not watching since", with a time.
+The server keeps agent status in memory only. Until the agent's first
+request after a server start, the page shows the agent as not watching since
+that start.
 
 ## The agent workflow
 
@@ -681,7 +687,7 @@ output.
 | `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies, and the sequence number of each comment's latest event. It shows each comment's text on indented lines that start with `\| `, under a label that marks it as reviewer text, so text in a comment cannot pass for the tool's own output. A thread's anchor also shows its original quote when that differs from the current one. `--json` gives each comment's text as `reviewer_text`, and each anchor's lines as a pair of numbers, as the event format does. |
 | `reply --seq <seq> <comment>` | Posts a reply. It reads the text from standard input, so the agent never has to quote it for the shell. `--seq` gives the sequence number of the latest event for that comment that the agent read, from an event line or from `comments`, so the server knows which text the reply answered. The agent passes it because only the agent knows which lines it read: `watch` prints lines the agent may not have reached yet, and a `wait` that Codex stopped waiting on prints lines that reach no model. |
 | `resolve <comment>` | Resolves a thread. |
-| `close <review>` | Closes the review, which then stays readable but takes no comments, as described below. `watch` then exits. |
+| `close <review>` | Closes the review, which then stays readable but takes no comments, as described below. `watch` then exits. On a closed review, `watch` and `wait` stop with an error. |
 | `delete <review>` | Comes with milestone 3. Deletes the review with all its documents, revisions, comments, checkpoints and events, as described below. `watch` then exits. |
 | `login` | Comes with the later `pomerium` provider. It stores the address of a server on another machine and signs the tool in to it, as described under [Pomerium later](#pomerium-later). A server on the author's own machine needs no login. |
 
@@ -853,6 +859,8 @@ Resolving and reopening threads reach the agent too:
   because of that thread, it tells the author in the terminal before the
   next publish, as for a deleted comment.
 - A thread resolved after the agent replied needs nothing from the agent.
+- When a reviewer resolves a thread while the agent writes its reply, the
+  server still accepts the reply, and it shows in the resolved thread.
 - When a thread reopens, the agent reads it again and answers its latest
   comment sent to the agent, unless the agent already answered that one.
 
@@ -990,8 +998,11 @@ with the outcome. After that the skill adds these rules:
    document whose file changed. Each change note names the comments its
    revision answers. Pass an anchor hint for every open comment whose
    quoted text changed since the last revision, and copy each new quote
-   exactly from the edited file. A comment that arrives during an update
-   gets its reply at once, and its change waits for the next update.
+   exactly from the edited file. After the publish, reply in each thread
+   whose planned change it carries, with the revision number and what
+   changed, so the reviewer can check the change and resolve the thread.
+   A comment that arrives during an update gets its reply at once, and its
+   change waits for the next update.
 5. Under Claude Code, start a new watch whenever one stops, until the
    review closes or the author asks you to stop watching. Watch again
    when the author asks.
@@ -1016,17 +1027,17 @@ revisions.
 
 ## HTTP API
 
-The tool and the web client reach the server through the endpoints below.
-The rest of milestone 2 adds endpoints for checkpoints, closing a review, the
-**Update the docs** request and the event stream, and each joins this table in
-the change that builds it. The publish body's optional `title` field, which
-carries `--title`, joins it the same way.
+The tool and the web client reach the server through the endpoints below,
+which the server serves today. The features still to come bring their own
+endpoints, and each joins this table in the change that builds it. Those
+features are checkpoints in milestone 2, `doc-review delete` in milestone 3,
+and the owner's private link and `doc-review login` with their providers.
 
 | Endpoint | Who calls it | What it does |
 | --- | --- | --- |
 | `GET /api/version` | the tool, once per command | Returns the server's version and the oldest tool version it supports, such as `{"version": "0.1.0", "clientVersions": {"min": "0.1.0"}}`. A request with a `Doc-Review-Nonce` header also gets a `tokenProof` field, the lowercase hex HMAC-SHA256 of the header's value, keyed with the agent token. The server leaves `tokenProof` out when the nonce is empty or longer than 256 characters. A request without the header gets the answer above, unchanged. |
-| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "note"?, "anchors"?, "files": [{"repository", "path", "content"}]}`. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
-| `GET /api/v1/reviews/{id}` | the web client and the tool | Returns the review's title and state, and its documents, each with its list of revisions. |
+| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "title"?, "note"?, "anchors"?, "files": [{"repository", "path", "content"}]}`. `title` carries `--title`, of at most 200 characters. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
+| `GET /api/v1/reviews/{id}` | the web client and the tool | Returns the review's title, state and owner, and its documents, each with its list of revisions. The page compares the owner's id with the reader's own to decide whether it is an owner browser. |
 | `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. |
 | `GET /api/v1/me` | the web client | Returns the signed-in user's id and name, so the page offers editing and deleting only on the user's own comments. |
 | `GET /api/v1/reviews?repository=<name>&path=<path>` | the tool | Lists the caller's reviews that hold the document, newest first, so a command can take one of a review's files in place of its id. One document sits in few reviews, so the list is not paged. |
@@ -1037,6 +1048,10 @@ carries `--title`, joins it the same way.
 | `DELETE /api/v1/comments/{id}` | the web client | Deletes a comment, under the same rules as an edit, and answers 204. |
 | `POST /api/v1/comments/{id}/resolve` | the web client and the tool | Resolves the comment's thread. Resolving a resolved thread changes nothing. |
 | `POST /api/v1/comments/{id}/reopen` | the web client | Reopens the comment's thread, and carries its anchor to the latest revision. The agent token gets 403, because only a reviewer reopens a thread. |
+| `POST /api/v1/reviews/{id}/close` | the web client and the tool | Closes the review, as `doc-review close` describes, and answers with its id and state. Only the agent token and an owner browser may close a review. Closing a closed review changes nothing. |
+| `POST /api/v1/reviews/{id}/publish-requests` | the web client | Sends a `publish.requested` event, as the **Update the docs** button does, and answers 202. Only an owner browser may ask, and the agent token gets 403. |
+| `GET /api/v1/reviews/{id}/events` | the web client and the tool | The review's event stream, as described under [Live updates](#live-updates). Each message's data is one event in the [event format](#event-format), and its id is the event's `seq`. The stream first marks its starting position with a message that has an id and no data, so a reader that reconnects before any event arrives still resumes from there. Without a `Last-Event-ID` header, the stream starts at the end of the log. With the agent token, the stream carries only the events the agent acts on. Of the live-only events, it carries only `review.deleted`. `outstanding=true` then adds the outstanding work first, and the stream ends after `review.closed`. On a closed review with no event after `Last-Event-ID`, the agent token gets 409. |
+| `GET /api/v1/reviews/{id}/wait?after=<seq>&timeout=<seconds>&outstanding=<bool>` | the tool, with the agent token | Answers `{"events", "lastSeq"}` with the events the agent acts on after `after`, which defaults to the end of the log. With none, it waits up to `timeout` seconds, at most 240, for the next one. `outstanding=true` adds the outstanding work. `lastSeq` gives the newest sequence number the answer looked at, which the next call passes as `after`. On a closed review with no event to give, it answers 409. Node's `fetch` gives up on an answer that takes 300 seconds, so `doc-review wait` repeats the request until its own timeout passes. |
 | `GET /r/{id}` | a reviewer's browser | Serves the web client's page for the review. |
 
 The tool sends the agent token as `Authorization: Bearer <token>`. A
@@ -1068,6 +1083,8 @@ body that is not JSON. These statuses carry a meaning of their own:
   someone else's comment, or that the request came from another site, as
   described under [Security](#security).
 - 409 means someone replied after the comment, or the review is closed.
+  On a closed review, the agent's event stream and `wait` answer 409 when
+  they have no event left to give.
 - 410 means a reviewer deleted the comment.
 - 426 means the server no longer supports the tool's version, as described
   under [Versioning](#versioning).
@@ -1256,7 +1273,8 @@ An owner browser gets these extras:
   to the whole review. It sends a `publish.requested` event, and the agent
   makes the changes it planned and publishes each document that changed.
   The server can't publish by itself, because it never reads the
-  repository.
+  repository. A notice says the request went out, and it goes away once
+  the first new revision arrives.
 - A **Close review** item in the top bar's ⋯ menu.
 - An author label on the author's comments.
 

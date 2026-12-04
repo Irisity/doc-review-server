@@ -68,7 +68,7 @@ function doc(path: string, content: string) {
 }
 
 interface PublishAnswer {
-  review: { id: string; url: string; created: boolean; reopened: boolean };
+  review: { id: string; title: string; url: string; created: boolean; reopened: boolean };
   files: { documentId: string; revision: number; skipped: boolean }[];
 }
 
@@ -384,6 +384,39 @@ describe('POST /api/v1/publish', () => {
     ]);
   });
 
+  it('names a new review after its title', async () => {
+    const answer = await publishOk({
+      title: 'Probe interval plan',
+      files: [doc('docs/plan.md', 'one\n')],
+    });
+
+    expect(answer.review.title).toBe('Probe interval plan');
+  });
+
+  it('renames an existing review that a publish gives a title', async () => {
+    const first = await publishOk({ files: [doc('docs/plan.md', 'one\n')] });
+    const second = await publishOk({
+      title: 'Renamed plan',
+      files: [doc('docs/plan.md', 'one\n')],
+    });
+
+    expect(second.review).toMatchObject({ id: first.review.id, title: 'Renamed plan' });
+    const review = await app.request(`/api/v1/reviews/${first.review.id}`, {
+      headers: { 'X-Test-User': 'reader' },
+    });
+    expect(((await review.json()) as { title: string }).title).toBe('Renamed plan');
+  });
+
+  it('rejects a blank title and one over 200 characters', async () => {
+    for (const title of ['  ', 'x'.repeat(201)]) {
+      const response = await publishRequest({ title, files: [doc('docs/plan.md', 'one\n')] });
+      expect(response.status).toBe(400);
+      expect((await problemOf(response)).invalidParams).toEqual([
+        expect.objectContaining({ name: 'title' }),
+      ]);
+    }
+  });
+
   it('rejects a body that is not valid JSON', async () => {
     const response = await publishRequest('{"files": [');
 
@@ -408,6 +441,7 @@ describe('reading a review', () => {
       documents: { revisions: { number: number; note?: string }[] }[];
     };
     expect(review).toMatchObject({ id: first.review.id, title: 'plan.md', state: 'open' });
+    expect(review).toHaveProperty('owner', { id: author.id, name: author.name });
     expect(review.documents).toHaveLength(1);
     expect(review.documents[0].revisions.map((r) => r.number)).toEqual([1, 2]);
     expect(review.documents[0].revisions[0]).not.toHaveProperty('note');

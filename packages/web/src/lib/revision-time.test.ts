@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRevisionTime } from './revision-time';
+import { formatRevisionTime, formatSinceTime } from './revision-time';
 
 // Local times, so the tests hold in any time zone.
 const NOW = new Date(2026, 11, 3, 15, 0);
@@ -24,5 +24,19 @@ describe('formatRevisionTime', () => {
 
   it('shows a time it cannot read as written', () => {
     expect(formatRevisionTime('soon', NOW, 'en-GB')).toBe('soon');
+  });
+});
+
+describe('formatSinceTime', () => {
+  it('gives only the time for a time from earlier today', () => {
+    expect(formatSinceTime(at(2026, 11, 3, 10, 42), NOW, 'en-GB')).toBe('10:42');
+  });
+
+  it('says yesterday in lower case for a time from the day before', () => {
+    expect(formatSinceTime(at(2026, 11, 2, 17, 48), NOW, 'en-GB')).toBe('yesterday 17:48');
+  });
+
+  it('gives the date for an older time', () => {
+    expect(formatSinceTime(at(2026, 10, 30, 9, 5), NOW, 'en-GB')).toBe('30 Nov 09:05');
   });
 });

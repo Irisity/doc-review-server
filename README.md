@@ -10,7 +10,12 @@ It has two programs:
 - `doc-review-server` is the server. It keeps every review in a SQLite database, and it serves
   the web client, the page in the browser where you read each review.
 - `doc-review` is the command-line tool that the agent runs. It publishes revisions to the server,
-  lists the comments and answers them, and starts the server when none is running.
+  watches the review, lists the comments and answers them, and starts the server when none is
+  running.
+
+A skill in `skill/doc-review/` teaches Claude Code and Codex the review workflow: publish, watch,
+reply to each comment with the change the agent plans, and edit and publish only when you ask for
+an update.
 
 Only the people building doc-review-server use it today. They run both programs from a clone of
 this repository.
@@ -32,13 +37,28 @@ npm run build
 `npm run build` writes the bundles that the launchers in `bin/` run, and it builds the web client
 into `packages/web/dist`, where the server finds it. Run it again after every pull.
 
-## Run
-
-The examples below write `<clone>` for the folder of your clone of this repository. Publish a
-document from inside the repository it belongs to:
+To let your agents use doc-review, link the skill and the launchers once:
 
 ```
-<clone>/bin/doc-review publish docs/plan.md
+scripts/link-skill.sh
+```
+
+The script links `skill/doc-review/` into `~/.claude/skills/` and `~/.codex/skills/`, and the
+launchers `bin/doc-review` and `bin/doc-review-server` into `~/.local/bin/`, which must be on your
+`PATH`. Run it again after you move the clone. It replaces an earlier link of the same name, and
+refuses to replace a file or folder that is not a link.
+
+With the skill linked, ask your agent for a review of a document. It publishes the document,
+prints the link, and starts watching.
+
+## Run
+
+The examples below run `doc-review` by name, as the links from `scripts/link-skill.sh` allow.
+Without the links, run `<clone>/bin/doc-review`, where `<clone>` is the folder of your clone of
+this repository. Publish a document from inside the repository it belongs to:
+
+```
+doc-review publish --title "Probe interval plan" docs/plan.md
 ```
 
 The command prints the review's id and its link, which ends with the same id. When no server is
@@ -57,12 +77,20 @@ delete your own comment until someone replies after it. When a new revision move
 changed text, its card shows the text it was first made on. A comment whose text is gone is listed
 under the document. The document list counts each document's open threads.
 
+The page updates as the review changes, such as when the agent replies. The top bar shows whether
+the agent is watching the review, and since when. Click **Update the docs** to have the agent make
+the changes it planned and publish them. A request made while no agent watches waits, and the agent
+picks it up the next time it watches or waits on the review. **Close review**, in the top bar's ⋯ menu, closes the
+review. A closed review stays readable, but takes no comments until the agent publishes to it
+again.
+
 `doc-review publish` takes these options:
 
 | Option | What it does |
 | --- | --- |
 | `--review <id>` | Publishes to this review. |
 | `--new` | Starts a fresh review, even when one already holds the files. |
+| `--title <text>` | Names a new review, or renames the review it publishes to. A new review without it takes the first file's name. |
 | `--note <text>` | Gives the new revisions a change note. |
 | `--anchors <file>` | Reads re-anchoring hints from a JSON file, as described below. |
 | `--json` | Prints the server's answer as one JSON object. When the command started a server, the object also holds `serverLog`, the path of that server's log. |
@@ -87,28 +115,39 @@ edited file, or `"removed"` when the text is gone:
 The tool checks the file's shape before it publishes anything. The server refuses the whole publish
 when an id names no thread of the review.
 
-These commands work with a review's comments:
+These commands watch a review and work with its comments:
 
 | Command | What it does |
 | --- | --- |
+| `doc-review watch <review \| file>` | Keeps running and prints one JSON line per event the agent acts on, for Claude Code's Monitor tool. It first prints the work still outstanding, such as each comment sent to the agent that the agent has not answered. It reconnects when the server restarts, and exits after the review closes. |
+| `doc-review wait [--after <seq>] [--timeout <seconds>] <review \| file>` | Prints the events the agent acts on after `--after`, one JSON line each, and exits. With no such event, it waits up to `--timeout` seconds, 600 by default, for the next one. Without `--after`, it starts from the saved cursor and first prints the outstanding work. Codex runs it in a loop. |
 | `doc-review comments [--json] <review \| file>` | Lists every thread of the review, with its state, its comments and replies, the sequence number of each comment's latest event, and where its text sits: in the latest revision for an open thread, and in the revision it was resolved on for a resolved one. In place of the review's id, it takes one of the review's files, and then uses your newest review that holds the file. It prints each comment's text on indented lines that start with `\| `, marked as reviewer text. |
 | `doc-review reply --seq <seq> [--json] <comment>` | Replies in the comment's thread, with the text it reads from standard input. `--seq` gives the sequence number of the latest event about that comment that the agent read, such as the one `comments` prints. |
 | `doc-review resolve [--json] <comment>` | Resolves the comment's thread. |
+| `doc-review close [--json] <review \| file>` | Closes the review. A running `watch` then exits. |
 
-With `--json`, each command prints one JSON object. Each command's `--help` lists its options.
+Each command that takes a review also takes one of the review's files in its place, and then uses
+your newest review that holds the file. With `--json`, `comments`, `reply`, `resolve` and `close`
+print one JSON object. Each command's `--help` lists its options.
+
+`watch` and `wait` share a cursor for each review, the sequence number of the last event known to
+have reached the agent. They save it in `~/.local/state/doc-review/cursors/`, one file per review,
+which `DOC_REVIEW_DATA_DIR` does not move. `watch` saves it after each event it prints, and `wait`
+saves the number that `--after` gives.
 
 `doc-review --version` prints the tool's version, and `doc-review --help` lists its commands.
 
 To start the server yourself, such as on another port, run:
 
 ```
-<clone>/bin/doc-review-server [--provider local] [--port <n>]
-<clone>/bin/doc-review-server stop
+doc-review-server [--provider local] [--port <n>]
+doc-review-server stop
 ```
 
 A server you start this way runs in the foreground and logs to the terminal. Stop it with
 Ctrl+C, or with `doc-review-server stop` from another terminal. `stop` stops whichever server the
-data directory records, including one that `doc-review` started.
+data directory records, including one that `doc-review` started. A running `watch` starts a
+stopped server again, so tell the agent to stop watching first.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -158,13 +197,18 @@ The tests never touch your own server or data directory. Each test that starts a
 temporary data directory and port, and each test that starts a server also gives it a temporary
 home folder.
 
-The corpus tests check rendering and anchoring against real documents from other Irisity
-repositories. Those
-documents have their own access rules, so the corpus lives outside this repository, in
-`~/doc-review-corpus`. When `DOC_REVIEW_CORPUS` is set, the corpus lives in the folder it names
-instead, so give that folder in place of `~/doc-review-corpus` in the commands below. Build it once. The script's first argument is the output folder, which
-must be empty or missing. Each further argument is a local checkout of a git repository. The
-corpus comes from these four:
+### Corpus tests
+
+Part of `npm test` renders and anchors comments on a corpus of real documents from other Irisity
+repositories. These corpus tests catch rendering and anchoring bugs that the committed test
+documents miss. Those documents have their own access rules, so the corpus lives outside this
+repository, in `~/doc-review-corpus`. When `DOC_REVIEW_CORPUS` is set, the corpus lives in the
+folder it names instead, so give that folder in place of `~/doc-review-corpus` in the commands
+below.
+
+Build the corpus once. The script's first argument is the output folder, which must be empty or
+missing. Each further argument is a local checkout of a git repository. The corpus comes from these
+four:
 
 ```
 node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi/rnd-workflow ~/innovi/common-audit-log ~/innovi/go-common
@@ -172,5 +216,5 @@ node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi
 
 To rebuild the corpus after those repositories change, delete the folder and run the command
 again. `npm test` runs the corpus tests whenever the corpus folder exists, and also when
-`DOC_REVIEW_CORPUS` is set, in which case they fail if its folder is missing. Run them before you call a
-change to `packages/core` or `packages/web` done. `AGENTS.md` tells agents to do that.
+`DOC_REVIEW_CORPUS` is set, in which case they fail if its folder is missing. Run them before you
+call a change to `packages/core` or `packages/web` done. `AGENTS.md` tells agents to do that.

@@ -105,12 +105,62 @@ export class ApiClient {
     const signal = AbortSignal.timeout(timeoutMs);
     const timedOut = () =>
       new CliError(`The server at ${this.url} did not answer within ${timeoutMs / 1000} seconds.`);
+    const response = await this.send(path, init, signal, timedOut);
+    try {
+      return (await response.json()) as T;
+    } catch (error) {
+      if (signal.aborted) throw timedOut();
+      throw error;
+    }
+  }
+
+  /**
+   * Opens a Server-Sent Events stream and returns its body once the server
+   * answers. `connectTimeoutMs` covers only the wait for that answer. The
+   * caller reads the body and calls `close` when it is done with it.
+   */
+  async openStream(
+    path: string,
+    headers: Record<string, string>,
+    connectTimeoutMs: number,
+  ): Promise<{ body: ReadableStream<Uint8Array>; close: () => void }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), connectTimeoutMs);
+    const timedOut = () =>
+      new CliError(
+        `The server at ${this.url} did not answer within ${connectTimeoutMs / 1000} seconds.`,
+      );
+    try {
+      const response = await this.send(
+        path,
+        { method: 'GET', headers: { Accept: 'text/event-stream', ...headers } },
+        controller.signal,
+        timedOut,
+      );
+      if (!response.body) throw new CliError(`The server at ${this.url} sent no event stream.`);
+      return { body: response.body, close: () => controller.abort() };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Sends one request and returns the response when its status is a success.
+   * An error status becomes a `CliError` with the server's explanation.
+   */
+  private async send(
+    path: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    timedOut: () => CliError,
+  ): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(`${this.url}${path}`, {
         ...init,
         signal,
         headers: {
+          ...(init.headers as Record<string, string> | undefined),
           [CLIENT_HEADER]: VERSION,
           Authorization: `Bearer ${this.token}`,
           ...(init.body !== undefined && { 'Content-Type': 'application/json' }),
@@ -118,16 +168,11 @@ export class ApiClient {
       });
     } catch (error) {
       if (signal.aborted) throw timedOut();
-      throw new CliError(`Could not reach the server at ${this.url}: ${(error as Error).message}`);
+      throw new ServerUnreachable(
+        `Could not reach the server at ${this.url}: ${(error as Error).message}`,
+      );
     }
-    if (response.ok) {
-      try {
-        return (await response.json()) as T;
-      } catch (error) {
-        if (signal.aborted) throw timedOut();
-        throw error;
-      }
-    }
+    if (response.ok) return response;
 
     let problem: Problem = {};
     try {
@@ -151,6 +196,19 @@ export class ApiClient {
         lines.push(`  ${param.name}: ${param.reason}`);
       }
     }
-    throw new CliError(lines.join('\n'));
+    throw new ServerRefusal(lines.join('\n'), response.status);
+  }
+}
+
+/** The server could not be reached, such as while it restarts. */
+export class ServerUnreachable extends CliError {}
+
+/** The server answered with an error status. */
+export class ServerRefusal extends CliError {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
   }
 }

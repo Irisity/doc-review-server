@@ -21,7 +21,8 @@ At the end of milestone 2, the author can replace md-redline for their own revie
 - The agent replies to each comment with the change it plans. It edits the files and publishes
   new revisions when the author clicks **Update the docs** or asks in the terminal.
 - Comments follow their text into the new revision.
-- The author sees a word-level diff since they last clicked **Mark as reviewed**.
+- In each document, the author sees a word-level diff since they last clicked **Mark as reviewed**
+  on that document, or of its latest revision when they never clicked it.
 
 These goals cover the parts that the design's milestone list gives milestone 2: the server with
 the `local` provider and the store, the web client with comments, threads, resolving, checkpoints
@@ -59,11 +60,12 @@ checkpoint, anchor and source span. This plan adds one term:
 ## What exists today
 
 - **This repository** holds [the design](../../docs/design.md), this plan, an `AGENTS.md`, the
-  `rnd-workflow` submodule and the code of phases 1 to 3. Phase 1 set up the four npm workspaces
+  `rnd-workflow` submodule and the code of phases 1 to 4. Phase 1 set up the four npm workspaces
   with linting, formatting and Vitest, and it filled `packages/core`. Phase 2 filled
   `packages/server`, `packages/cli` and `packages/web`. Phase 3 added comments and anchoring to all
-  four, and the end-to-end tests in `e2e/`. [Phases](#phases) describes each phase. The
-  repository has no remote.
+  four, and the end-to-end tests in `e2e/`. Phase 4 added the agent loop to the server, the tool
+  and the web client, and the skill in `skill/doc-review/`. [Phases](#phases) describes each
+  phase. The repository has no remote.
 - **md-redline** at commit `250bd6a` holds most of the code the design reuses. Its stack is React
   19, Vite 8, Hono 4, Tailwind 4, unified with remark and rehype, Mermaid 11 and DOMPurify, tested
   with Vitest 4 and Playwright. Its MIT licence allows copying with the notice. The reused files are
@@ -107,7 +109,7 @@ The list runs from the decision that shapes the most work to the one that shapes
    - `packages/web`, the React client, which the server serves once built;
    - `packages/cli`, the `doc-review` tool, bundled by esbuild into one file.
 
-   Phase 4 writes the skill into `skill/doc-review/`. The design requires the server and the browser to
+   Phase 4 wrote the skill into `skill/doc-review/`. The design requires the server and the browser to
    compute the same rendered text and anchors, and one shared package is what guarantees that.
    Separate workspaces also keep server dependencies out of the tool's bundle, which must stay
    small and free of native modules. A single package, as md-redline uses, was considered and
@@ -123,7 +125,7 @@ The list runs from the decision that shapes the most work to the one that shapes
    a fork would bring nothing but merge conflicts.
 4. **The people building doc-review run it from the clone.** Phase 2 added `npm run build`, which builds every workspace,
    and two launcher scripts. `bin/doc-review` runs the built tool, and `bin/doc-review-server` runs
-   the server. Phase 4 adds `scripts/link-skill.sh`. It links `skill/doc-review/` into
+   the server. Phase 4 added `scripts/link-skill.sh`. It links `skill/doc-review/` into
    `~/.claude/skills/` and `~/.codex/skills/`, and it links both launchers into `~/.local/bin/`, so
    the skill and the author can run `doc-review` and `doc-review-server` by name. Both launchers
    are Node scripts. Node resolves the link to the script it runs, so a launcher run through
@@ -207,6 +209,14 @@ The list runs from the decision that shapes the most work to the one that shapes
    Its server and tool always come from the same clone, so they always match. The first release
    comes with distribution, which waits on the design's
    [open question](../../docs/design.md#open-questions).
+13. **The server accepts an agent reply on a thread that a reviewer resolved while the agent wrote
+   it** `(confirmed with user)`. The reviewer then sees the reply in the resolved thread. The skill
+   tells the agent not to answer a thread resolved before it replied, so only the race between the
+   two lets such a reply through. Two refusals were considered and dropped, and each would have
+   added a 409 answer to `POST /api/v1/comments/{id}/replies`:
+   - Refusing every agent reply on a resolved thread would also stop the author from having the
+     agent answer one without reopening it first.
+   - Refusing only a reply whose `seq` came before the resolve would add a race rule to the design.
 
 ## Assumptions
 
@@ -250,19 +260,14 @@ The list runs from the decision that shapes the most work to the one that shapes
 
 ## Open questions
 
-1. **Does the server refuse an agent reply on a thread that a reviewer resolved while the agent
-   wrote it?** The server accepts such a reply today, and the reviewer sees it in a resolved
-   thread. The design tells the agent not to answer a thread resolved before it replied, but no
-   server rule covers the race. Refusing the reply adds a 409 answer to
-   `POST /api/v1/comments/{id}/replies` and a race rule to the design. Phase 4 settles this before
-   it builds the agent loop.
+None.
 
 ## Proposed solution
 
 The four workspaces and the skill split the design's parts as follows, once the milestone is done.
-Phases 1 to 3 have built rendering, publishing, the web client's reading view, and comments with
-re-anchoring. Phase 4 builds the event stream, agent status, `watch`, `wait`, `close`, the cursors
-and the skill, and phase 5 builds the diffs, checkpoints and the banner for new revisions.
+Phases 1 to 4 have built rendering, publishing, the web client's reading view, comments with
+re-anchoring, and the agent loop with its event stream, agent status, `watch`, `wait`, `close`,
+the cursors and the skill. Phase 5 builds the diffs, checkpoints and the banner for new revisions.
 
 - **`packages/core`** holds the format plugin interface and the markdown plugin. The plugin wraps
   md-redline's pipeline, produces the rendered text with a source offset for each character, and
@@ -350,7 +355,7 @@ defaults to 6380, and passes it as `--port` to a server it starts. The tool uses
 port to a free one, so their servers never collide with the author's own. The tests also read
 `DOC_REVIEW_CORPUS`, which overrides the corpus folder's default of `~/doc-review-corpus`.
 The `README.md` that phase 2 added documents each of them, with the commands that
-build and start everything. Phase 4 adds `scripts/link-skill.sh`, which links the skill and both launchers.
+build and start everything. Phase 4 added `scripts/link-skill.sh`, which links the skill and both launchers.
 
 ### Observability
 
@@ -429,20 +434,21 @@ can't swap.
    `npm run test:e2e`, which builds first, and they stay out of `npm test`. At the end of phase 3,
    comments follow their text through new revisions, and the agent can answer them by hand with
    the tool.
-4. **The agent loop.** Phase 4 adds the event stream with `Last-Event-ID` and keepalives, agent
+4. **The agent loop.** Phase 4 added the event stream with `Last-Event-ID` and keepalives, agent
    status, `watch` and `wait` with their cursor, `--after` and the replay of outstanding work, and
-   `close`. `watch`, `wait` and `close` also accept a file in place of the review id. `publish` gets
-   `--title`, which names a new review and renames an existing one. Phase 4 also writes the skill
+   `close`. `watch`, `wait` and `close` also accept a file in place of the review id. `publish` got
+   `--title`, which names a new review and renames an existing one. Phase 4 also wrote the skill
    and the script that links it. The skill replies to each comment with its planned change,
-   and it edits and publishes only when the author asks for an update. The web client gets the
+   and it edits and publishes only when the author asks for an update. The web client got the
    **Update the docs** button in the top bar's first row, with its `publish.requested` event. It
-   also gets **Close review** in the ⋯ menu, and the read-only state of a closed review. At the
-   end, the author reviews a real document with Claude Code watching, and runs one manual Codex
+   also got **Close review** in the ⋯ menu, the read-only state of a closed review, and the agent
+   status line. At the end, the author reviews a real document with Claude Code watching, and runs one manual Codex
    review. The Claude Code review passes when it shows every one of these:
    - The agent publishes with a `--title` and starts watching.
    - It replies to each comment with its planned change, and edits no file.
    - On **Update the docs**, it publishes each changed document with change notes, and the
-     comments follow their text.
+     comments follow their text. It then replies in each thread it changed, with the revision
+     and what changed.
    - A comment sent during the update waits for the next update.
    - After a watch ends, the agent starts a new one, and it loses no event and repeats none.
    - Closing the review ends the watch.
@@ -451,6 +457,13 @@ can't swap.
    after a `wait` times out. Codex gets the shorter check because Claude Code is the main agent, as
    [Limitations and accepted risks](#limitations-and-accepted-risks) says. Phase 4 is done when
    both reviews pass.
+
+   Phase 4 is done. Its automated tests include an end-to-end test of the whole loop with a
+   scripted agent. On 2026-12-04, the author ran the Claude Code review on this plan and the
+   README, and the Codex review on `AGENTS.md`. Both reviews passed. The Claude Code review showed every condition above. It also
+   led the skill to read a comment's full text when a Monitor notification cuts an event short,
+   and to reply in each thread an update changed. The page also started calling the agent
+   "Agent", because the agent acts under the author's account.
 5. **Diffs and checkpoints.** Phase 5 adds the word-level diff in `packages/core`, and the diff
    view and its toggle in the web client. In the diff, the revision picker from phase 2 becomes the
    two pickers of "Compare [older] with [newer]", and the older side defaults to the reader's
@@ -480,8 +493,8 @@ later phase, and phase 5 adds the diff to their run.
 - **Text parity.** It runs from phase 1 on the committed documents, and on the corpus when
   present. The browser side runs in headless Chromium. Phase 2 turned code highlighting on in it.
 - **Corpus runs.** The agent runs the corpus tests before it calls any change to `packages/core` or
-  `packages/web` done, because they run only where the corpus exists. `AGENTS.md` holds the rule, including how
-  to rebuild a missing corpus.
+  `packages/web` done, because they run only where the corpus exists. `AGENTS.md` holds the rule, and
+  `README.md` says how to rebuild a missing corpus.
 - **Anchoring corpus.** It runs in phase 3, and it fails on any comment placed on wrong text.
 - **API tests.** They run against a server on a temporary data directory. A fake sign-in provider
   acts as several users. Resolving by others, and the rule that a comment can't be edited or
@@ -495,7 +508,8 @@ later phase, and phase 5 adds the diff to their run.
   own home folder. They also set `DOC_REVIEW_PORT` to a free port.
 - **End-to-end tests.** Playwright drives two browsers as two reviewers, through the fake
   sign-in provider, while a script plays the agent through the tool. The tests run from
-  publishing through comments, replies and a new revision, and phase 5 adds the diff.
+  publishing through comments, replies and a new revision. Phase 4 added the agent loop, from the
+  first `watch` through **Update the docs** to the close, and phase 5 adds the diff.
 - **Compatibility tests.** None yet. No earlier release of the tool exists.
 
 These stay uncovered:

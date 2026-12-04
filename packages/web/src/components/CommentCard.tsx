@@ -28,6 +28,7 @@
 import { useState } from 'react';
 import type { CommentEntry, Me } from '../lib/api';
 import { formatRevisionTime } from '../lib/revision-time';
+import { authorName } from '../lib/comments';
 import { CommentForm } from './CommentForm';
 
 interface Props {
@@ -67,10 +68,7 @@ export function CommentCard({ comment, me, changeable, now, onEdit, onDelete }: 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span className="font-semibold">{mine ? 'You' : author.name}</span>
-        {author.kind === 'agent' && (
-          <span className="px-1.5 rounded bg-page-alt text-ink-2 text-[11px]">agent</span>
-        )}
+        <span className="font-semibold">{mine ? 'You' : authorName(author)}</span>
         <time dateTime={comment.createdAt} className="text-muted">
           {formatRevisionTime(comment.createdAt, now)}
         </time>

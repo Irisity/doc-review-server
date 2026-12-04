@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CommentAnchor, CommentEntry, CommentThread, Me } from './api';
 import {
+  authorName,
   canChange,
   commentBytes,
   mentionsAgent,
@@ -38,6 +39,13 @@ function thread(overrides: Partial<CommentThread> = {}): CommentThread {
     ...overrides,
   };
 }
+
+describe('authorName', () => {
+  it("shows a person's own name, and Agent for the agent", () => {
+    expect(authorName(human('Anna'))).toBe('Anna');
+    expect(authorName(AGENT)).toBe('Agent');
+  });
+});
 
 describe('mentionsAgent', () => {
   it('finds @agent as a word, in any case', () => {

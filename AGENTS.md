@@ -49,9 +49,6 @@ Before adding or changing any HTTP endpoint, read and follow `deps/rnd-workflow/
 - Before editing code, read and follow `deps/rnd-workflow/docs/code-quality.md`.
 - Before adding or changing tests, read and follow `deps/rnd-workflow/docs/testing.md`. For tests
   of the web client, also read and follow `deps/rnd-workflow/docs/frontend-testing.md`.
-- Before writing code that handles requests, credentials, secrets or reviewer text that reaches
-  the agent, read and follow `deps/rnd-workflow/docs/security.md` and the design's Security
-  section.
 - The code needs Node.js 22.13 or newer.
 - Document every option and environment variable that the server or the tool reads in
   `README.md`, in the same change that adds or changes it.

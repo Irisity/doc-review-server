@@ -58,6 +58,7 @@ export interface PublishStore {
   findNewestReview(owner: string, names: DocumentName[]): ReviewRecord | undefined;
   createReview(review: ReviewRecord): void;
   setReviewState(id: string, state: ReviewState): void;
+  setReviewTitle(id: string, title: string): void;
   findDocument(reviewId: string, name: DocumentName): DocumentRecord | undefined;
   createDocument(document: DocumentRecord): void;
   /** The number and hash of the document's latest revision, or undefined when it has none. */
@@ -93,6 +94,8 @@ export interface PublishRequest {
   reviewId?: string;
   /** Start a fresh review even when one already holds the files. */
   newReview: boolean;
+  /** The review's title. It names a new review, and renames an existing one. */
+  title?: string;
   note?: string;
   files: PublishFile[];
   /**
@@ -157,6 +160,8 @@ const encoder = new TextEncoder();
  * - Without it, the files go to the newest review of `user` that holds any
  *   of them. Only when none does, or when `newReview` is set, does
  *   publishing create a review.
+ * - A new review takes `title`, or else the first file's name. An existing
+ *   review that gets a `title` takes it as its new title.
  * - A file whose converted content matches its document's latest revision
  *   gets no new revision.
  * - Publishing to a closed review reopens it, even when every file is
@@ -203,13 +208,16 @@ export function publish(
     if (!review) {
       review = {
         id: deps.newId('r'),
-        title: baseName(files[0].path),
+        title: request.title ?? baseName(files[0].path),
         owner: user.id,
         state: 'open',
         createdAt: at,
       };
       store.createReview(review);
       created = true;
+    } else if (request.title !== undefined && request.title !== review.title) {
+      store.setReviewTitle(review.id, request.title);
+      review = { ...review, title: request.title };
     }
 
     // Every hint must name a root comment of this review, checked before

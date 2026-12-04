@@ -10,9 +10,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createSandbox,
+  finished,
   REPOSITORY_ROOT,
   runLauncher,
   TOOL_LAUNCHER,
+  waitFor,
   type Finished,
   type Sandbox,
 } from '../packages/server/test/processes';
@@ -31,6 +33,16 @@ export interface Agent {
   run(args: string[], input?: string): Promise<string>;
   /** Run the tool and return how it finished, whatever that was. */
   tryRun(args: string[], input?: string): Promise<Finished>;
+  /** Start `doc-review watch` on `target`. The test's end stops it. */
+  watch(target: string): Watch;
+}
+
+/** A running `doc-review watch`, with the events it has printed so far. */
+export interface Watch {
+  events: Record<string, unknown>[];
+  /** Wait until the watch has printed an event of `type`, and return the newest such event. */
+  next(type: string): Promise<Record<string, unknown>>;
+  exit: Promise<Finished>;
 }
 
 interface Fixtures {
@@ -75,7 +87,32 @@ export const test = base.extend<Fixtures>({
     ]);
     const tryRun = (args: string[], input?: string) =>
       runLauncher(TOOL_LAUNCHER, args, { env: sandbox.env, cwd: checkout, input });
+    const watches: ChildProcess[] = [];
+    const watch = (target: string): Watch => {
+      const child = spawn(process.execPath, [TOOL_LAUNCHER, 'watch', target], {
+        env: sandbox.env,
+        cwd: checkout,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      watches.push(child);
+      const events: Record<string, unknown>[] = [];
+      let partial = '';
+      child.stdout!.on('data', (chunk: Buffer) => {
+        const lines = (partial + chunk.toString('utf8')).split('\n');
+        partial = lines.pop()!;
+        for (const line of lines) events.push(JSON.parse(line) as Record<string, unknown>);
+      });
+      return {
+        events,
+        exit: finished(child),
+        async next(type) {
+          await waitFor(() => events.some((event) => event.type === type), `a ${type} event`);
+          return events.findLast((event) => event.type === type)!;
+        },
+      };
+    };
     await use({
+      watch,
       checkout,
       write: (path, content) => {
         mkdirSync(join(checkout, path, '..'), { recursive: true });
@@ -88,6 +125,7 @@ export const test = base.extend<Fixtures>({
         return result.stdout;
       },
     });
+    for (const child of watches) child.kill();
   },
 
   reviewer: async ({ browser, server }, use) => {

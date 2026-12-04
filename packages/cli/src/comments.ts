@@ -1,10 +1,8 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { REQUEST_TIMEOUT_MS, type ApiClient } from './client';
+import { REQUEST_TIMEOUT_MS } from './client';
 import { CliError, UsageError } from './errors';
 import type { Context } from './main';
-import { readDocument } from './publish';
+import { readTarget, reviewIdOf } from './review-target';
 import { connectClient } from './server';
 
 export const COMMENTS_HELP = `Usage: doc-review comments [--json] <review | file>
@@ -43,14 +41,6 @@ resolved.
 Options:
   --json  Print the server's answer as one JSON object.
 `;
-
-/**
- * Whether the command line's `target` names a review by its id, which starts
- * with "r_", rather than one of the review's files. A file that exists wins.
- */
-function namesReviewId(target: string, cwd: string): boolean {
-  return /^r_\w+$/.test(target) && !existsSync(resolve(cwd, target));
-}
 
 interface ReviewResponse {
   id: string;
@@ -132,14 +122,9 @@ export async function commentsCommand(args: string[], context: Context): Promise
     return 0;
   }
   if (positionals.length !== 1) throw new UsageError('Name one review, or one of its files.');
-  const [target] = positionals;
-  // Read the file before connecting, so a mistyped name fails fast.
-  const document = namesReviewId(target, context.cwd)
-    ? undefined
-    : readDocument(resolve(context.cwd, target), target);
-
+  const target = readTarget(positionals[0], context.cwd);
   const { client } = await connectClient(context.connectOptions, context.err);
-  const reviewId = document ? await findReview(client, document, target) : target;
+  const reviewId = await reviewIdOf(client, target);
   const review = await client.get<ReviewResponse>(
     `/api/v1/reviews/${encodeURIComponent(reviewId)}`,
     REQUEST_TIMEOUT_MS,
@@ -219,25 +204,6 @@ export async function resolveCommand(args: string[], context: Context): Promise<
   );
   context.out(values.json ? `${JSON.stringify(answer)}\n` : `Resolved thread ${answer.thread}.\n`);
   return 0;
-}
-
-/** The id of the caller's newest review that holds the document. */
-async function findReview(
-  client: ApiClient,
-  document: { repository: string; path: string },
-  argument: string,
-): Promise<string> {
-  const query = new URLSearchParams({ repository: document.repository, path: document.path });
-  const { reviews } = await client.get<{ reviews: { id: string }[] }>(
-    `/api/v1/reviews?${query}`,
-    REQUEST_TIMEOUT_MS,
-  );
-  if (reviews.length === 0) {
-    throw new CliError(
-      `No review of yours holds ${argument}, which is ${document.path} in ${document.repository}.`,
-    );
-  }
-  return reviews[0].id;
 }
 
 function readStandardInput(): Promise<string> {

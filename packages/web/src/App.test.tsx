@@ -31,6 +31,7 @@ const REVIEW: Review = {
   id: 'r1',
   title: 'Milestone 2',
   state: 'open',
+  owner: { id: 'u-author', name: 'Ada' },
   documents: [
     {
       id: 'plan',

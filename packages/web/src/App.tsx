@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AgentStatusLine } from './components/AgentStatusLine';
 import { CommentForm } from './components/CommentForm';
 import { CommentsRail } from './components/CommentsRail';
 import { DisplayMenu } from './components/DisplayMenu';
 import { DocumentList } from './components/DocumentList';
 import { DocumentView, type LocalLink, type ScrollTarget } from './components/DocumentView';
 import { OrphanedThreads } from './components/OrphanedThreads';
+import { OwnerActions, UPDATE_REQUESTED_NOTICE } from './components/OwnerActions';
 import { RevisionPicker } from './components/RevisionPicker';
 import { TableOfContents, type TocHeading } from './components/TableOfContents';
 import type { ThreadActions } from './components/ThreadCard';
 import { useActiveHeading } from './hooks/useActiveHeading';
 import { useDisplaySettings } from './hooks/useDisplaySettings';
 import { NEW_COMMENT_ID, useMarginLayout } from './hooks/useMarginLayout';
+import { useReviewEvents, type EventStreamConstructor } from './hooks/useReviewEvents';
 import { useSelection } from './hooks/useSelection';
 import { buildAddress, parseAddress, type PageAddress } from './lib/address';
 import {
@@ -33,6 +36,7 @@ import type { Highlight, SelectionHighlight } from './lib/comment-highlights';
 import { openThreadCounts, threadsOnRevision } from './lib/comments';
 import { findDocument, readingOrder, splitPath } from './lib/documents';
 import { renderRevisionHtml } from './lib/render-revision';
+import type { Reload } from './lib/review-events';
 
 /**
  * The answer to the latest request for something the page shows. `key` names
@@ -46,13 +50,15 @@ type Loaded<T> = { key: string } & (
 interface Props {
   /** Replaced in tests, so no request leaves the page. */
   fetchFn?: typeof fetch;
+  /** Replaced in tests with a fake that the test drives. Without one, the page gets no live updates. */
+  eventSource?: EventStreamConstructor;
 }
 
 const NO_THREADS: CommentThread[] = [];
 const NO_HIGHLIGHTS: Highlight[] = [];
 
 /** The review page: the document list and outline, the document, and the bars above it. */
-export function App({ fetchFn = fetch }: Props) {
+export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: Props) {
   const [address, setAddress] = useState<PageAddress | null>(() =>
     parseAddress(window.location.pathname, window.location.search),
   );
@@ -107,18 +113,6 @@ export function App({ fetchFn = fetch }: Props) {
   );
 
   const reviewId = address?.reviewId;
-  useEffect(() => {
-    if (!reviewId) return;
-    let cancelled = false;
-    fetchReview(reviewId, fetchFn).then(
-      (value) => !cancelled && setReview({ key: reviewId, state: 'ready', value }),
-      (error: unknown) =>
-        !cancelled && setReview({ key: reviewId, state: 'failed', error: reviewError(error) }),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [reviewId, fetchFn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,13 +126,38 @@ export function App({ fetchFn = fetch }: Props) {
     };
   }, [fetchFn]);
 
-  // Every comments fetch takes a number, and only the newest fetch may set
-  // the comments, so a slow answer never replaces a newer one.
+  // Every fetch of the review or the comments takes a number, and only the
+  // newest fetch may set them, so a slow answer never replaces a newer one.
+  const reviewRequest = useRef(0);
   const commentsRequest = useRef(0);
 
   // The review in view. A write that finishes after the reader moved to another
   // review must not reload, or its number would drop the new review's fetch.
   const reviewInView = useRef(reviewId);
+
+  const loadReview = useCallback(
+    (forReview: string) => {
+      const request = ++reviewRequest.current;
+      return fetchReview(forReview, fetchFn).then(
+        (value) => {
+          if (request === reviewRequest.current) {
+            setReview({ key: forReview, state: 'ready', value });
+          }
+        },
+        (error: unknown) => {
+          if (request !== reviewRequest.current) return;
+          // A reload that fails keeps the review on screen, so a server that
+          // restarts never blanks the page under a reader.
+          setReview((shown) =>
+            shown?.key === forReview && shown.state === 'ready'
+              ? shown
+              : { key: forReview, state: 'failed', error: reviewError(error) },
+          );
+        },
+      );
+    },
+    [fetchFn],
+  );
 
   const loadComments = useCallback(
     (forReview: string) => {
@@ -164,10 +183,29 @@ export function App({ fetchFn = fetch }: Props) {
     await loadComments(reviewId);
   }, [reviewId, loadComments]);
 
+  const reloadReview = useCallback(async () => {
+    if (!reviewId || reviewId !== reviewInView.current) return;
+    await loadReview(reviewId);
+  }, [reviewId, loadReview]);
+
   useEffect(() => {
     reviewInView.current = reviewId;
-    if (reviewId) void loadComments(reviewId);
-  }, [reviewId, loadComments]);
+    if (!reviewId) return;
+    void loadReview(reviewId);
+    void loadComments(reviewId);
+  }, [reviewId, loadReview, loadComments]);
+
+  const onLiveChange = useCallback(
+    (reload: Reload) => {
+      if (reload.newRevision) {
+        setNotice((shown) => (shown === UPDATE_REQUESTED_NOTICE ? null : shown));
+      }
+      if (reload.review) void reloadReview();
+      if (reload.comments) void reloadComments();
+    },
+    [reloadReview, reloadComments],
+  );
+  const agentStatus = useReviewEvents(reviewId, eventSource, onLiveChange);
 
   const review = loadedReview?.key === reviewId ? loadedReview : null;
   const documents = useMemo(
@@ -247,6 +285,7 @@ export function App({ fetchFn = fetch }: Props) {
     [onRevision],
   );
   const readOnly = review?.state === 'ready' && review.value.state === 'closed';
+  const ownerBrowser = review?.state === 'ready' && me !== null && review.value.owner.id === me.id;
   const commenting = selection !== null && !readOnly && shownRevision !== null;
   const selectionHighlight = useMemo<SelectionHighlight | null>(
     () =>
@@ -351,8 +390,9 @@ export function App({ fetchFn = fetch }: Props) {
   // Once the page knows which document and revision it shows, the address
   // names them, so a reload or a shared link opens the same revision even after
   // the agent publishes another. This replaces the history entry, so the Back
-  // button skips the incomplete address. The `address` state keeps its missing
-  // parts, because the page derives the same document and revision from them.
+  // button skips the incomplete address. The `address` state takes the full
+  // address too, so a revision the agent publishes while the reader reads
+  // never replaces the text in view.
   const addressIsComplete = address?.documentId !== undefined && address.revision !== undefined;
   const revisionReady = revision?.state === 'ready';
   useEffect(() => {
@@ -360,6 +400,10 @@ export function App({ fetchFn = fetch }: Props) {
     if (!revisionReady || addressIsComplete) return;
     const full: PageAddress = { reviewId, documentId: shownDocumentId, revision: number };
     window.history.replaceState(null, '', buildAddress(full));
+    // The state follows the history entry it mirrors. It changes once per
+    // incomplete address, so it cascades into one more render at most.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAddress(full);
   }, [reviewId, shownDocumentId, number, revisionReady, addressIsComplete]);
 
   const onLocalLink = useCallback(
@@ -480,10 +524,19 @@ export function App({ fetchFn = fetch }: Props) {
             </span>
           </div>
           <div className="ml-auto flex items-center gap-3">
+            <AgentStatusLine status={agentStatus} now={now} />
             <DisplayMenu settings={display.settings} onChange={display.setSettings} />
+            {ownerBrowser && !readOnly && (
+              <OwnerActions
+                reviewId={address.reviewId}
+                fetchFn={fetchFn}
+                onNotice={setNotice}
+                onClosed={() => void reloadReview()}
+              />
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-5 py-2 bg-page-alt">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2.5 px-5 py-2 bg-page-alt">
           <RevisionPicker
             revisions={document.revisions}
             current={reading}
@@ -530,6 +583,11 @@ export function App({ fetchFn = fetch }: Props) {
             </span>
           )}
         </div>
+        {readOnly && (
+          <p className="m-0 px-5 py-2 border-t border-line-soft bg-closed-bg text-closed-ink">
+            This review is closed. You can still read it, but nobody can add or change comments.
+          </p>
+        )}
         {notice && (
           <div
             role="status"

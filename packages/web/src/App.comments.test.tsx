@@ -28,6 +28,7 @@ function review(state: Review['state'] = 'open', id = 'r1'): Review {
     id,
     title: 'Milestone 2',
     state,
+    owner: ME,
     documents: [
       {
         id: 'plan',
@@ -668,6 +669,28 @@ describe('comments on the review page', () => {
     select('run the tests');
     await act(async () => {});
     expect(screen.queryByLabelText('New comment')).toBeNull();
+  });
+
+  it('names the agent Agent, not the author it acts for', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('t1', { replies: [comment('r1', AGENT)] }),
+        thread('t2', {
+          anchors: [anchor({ quote: 'Then' })],
+          state: 'resolved',
+          resolvedBy: AGENT,
+        }),
+      ],
+    });
+    await openPage(server);
+    const t1 = await findCard(/on "New words"/);
+    expect(within(t1).getByText('Body of r1').previousElementSibling!.textContent).toContain(
+      'Agent',
+    );
+    expect(within(t1).queryByText('Claude Code')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show resolved (1)' }));
+    const t2 = await findCard(/on "Then"/);
+    expect(within(t2).getByText('Resolved by Agent')).toBeTruthy();
   });
 
   it('renders a comment that holds HTML as text', async () => {

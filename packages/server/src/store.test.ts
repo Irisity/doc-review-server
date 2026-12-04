@@ -114,4 +114,51 @@ describe('Store', () => {
     expect(store.revisionHash('d_1', 3)).toBeUndefined();
     store.close();
   });
+
+  describe('telling listeners about new events', () => {
+    function storeWithReview(): Store {
+      const store = new Store(':memory:');
+      store.saveUser({ id: 'local:anna', name: 'anna' });
+      store.createReview({
+        id: 'r_1',
+        title: 'plan.md',
+        owner: 'local:anna',
+        state: 'open',
+        createdAt: '2026-12-03T10:00:00.000Z',
+      });
+      return store;
+    }
+
+    it('tells them once the transaction commits, with the reviews that got events', () => {
+      const store = storeWithReview();
+      const heard: string[][] = [];
+      store.onEventsCommitted((ids) => heard.push([...ids]));
+
+      store.transaction(() => {
+        store.appendEvent('r_1', 'review.closed', {}, 'now');
+        store.appendEvent('r_1', 'review.reopened', {}, 'now');
+        expect(heard).toEqual([]);
+      });
+
+      expect(heard).toEqual([['r_1']]);
+      store.close();
+    });
+
+    it('tells them nothing when the transaction rolls back', () => {
+      const store = storeWithReview();
+      const heard: string[][] = [];
+      store.onEventsCommitted((ids) => heard.push([...ids]));
+
+      expect(() =>
+        store.transaction(() => {
+          store.appendEvent('r_1', 'review.closed', {}, 'now');
+          throw new Error('Refused.');
+        }),
+      ).toThrow('Refused.');
+
+      expect(heard).toEqual([]);
+      expect(store.lastSeq('r_1')).toBe(0);
+      store.close();
+    });
+  });
 });

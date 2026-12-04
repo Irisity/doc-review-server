@@ -1,8 +1,17 @@
-import type { CommentAnchor, CommentEntry, CommentThread, Me } from './api';
+import type { CommentAnchor, CommentAuthor, CommentEntry, CommentThread, Me } from './api';
 
 /** The size of a comment's text as the server counts it. */
 export function commentBytes(text: string): number {
   return new TextEncoder().encode(text).length;
+}
+
+/**
+ * The name the page shows for an author. The agent acts under the author's
+ * account, so its own name would read as the author's, and the page calls it
+ * Agent.
+ */
+export function authorName(author: CommentAuthor): string {
+  return author.kind === 'agent' ? 'Agent' : author.name;
 }
 
 /** Whether `text` mentions the agent with `@agent`, which ticks Send to agent. */

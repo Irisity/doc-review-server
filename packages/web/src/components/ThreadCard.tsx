@@ -27,7 +27,7 @@
 
 import { useState } from 'react';
 import type { CommentAnchor, CommentThread, Me } from '../lib/api';
-import { canChange, originalQuote, replyGoesToAgentByDefault } from '../lib/comments';
+import { authorName, canChange, originalQuote, replyGoesToAgentByDefault } from '../lib/comments';
 import { CommentCard } from './CommentCard';
 import { CommentForm } from './CommentForm';
 
@@ -93,7 +93,7 @@ export function ThreadCard({
 
   return (
     <section
-      aria-label={`Comment by ${thread.author.name} on "${anchorLabel}"`}
+      aria-label={`Comment by ${authorName(thread.author)} on "${anchorLabel}"`}
       aria-current={active ? 'true' : undefined}
       data-thread-id={thread.id}
       onClick={() => onSelect(thread.id)}
@@ -122,7 +122,7 @@ export function ThreadCard({
             )}
             {resolved && (
               <span className="px-1.5 rounded-full bg-open-bg text-open-ink">
-                Resolved{thread.resolvedBy ? ` by ${thread.resolvedBy.name}` : ''}
+                Resolved{thread.resolvedBy ? ` by ${authorName(thread.resolvedBy)}` : ''}
               </span>
             )}
             {notFound && (

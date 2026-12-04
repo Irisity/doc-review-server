@@ -63,13 +63,7 @@ export function CommentsRail({
   onSelect,
   newComment,
 }: Props) {
-  if (threads.length === 0 && !newComment) {
-    return readOnly ? null : (
-      <p className="m-0 mt-1 px-4 py-4 rounded-lg border border-dashed border-line text-center text-[13px] text-muted">
-        Select text in the document to comment on it.
-      </p>
-    );
-  }
+  if (threads.length === 0 && !newComment) return null;
 
   // A thread card stays hidden until measured. An unmeasured card is placed
   // against a 120px estimate, which is shorter than a real one, so it lands on

@@ -173,7 +173,7 @@ export class Comments {
       store.insertComment(comment);
       store.insertAnchor(document.id, { ...placed, commentId: comment.id });
       const latest = anchoring.carryForward(comment.id, document.id);
-      this.event('comment.created', document, comment, comment, latest, at);
+      this.event('comment.created', document, comment, latest, at);
       return comment;
     });
   }
@@ -227,7 +227,7 @@ export class Comments {
         updatedAt: at,
       };
       store.insertComment(reply);
-      this.event('comment.created', this.document(root), reply, root, this.latest(root), at);
+      this.event('comment.created', this.document(root), reply, this.latest(root), at);
       return reply;
     });
   }
@@ -242,7 +242,7 @@ export class Comments {
       store.updateCommentBody(comment.id, body, at);
       const edited = { ...comment, body, updatedAt: at };
       const root = comment.threadId === null ? edited : this.findComment(comment.threadId);
-      this.event('comment.updated', this.document(root), edited, root, this.latest(root), at);
+      this.event('comment.updated', this.document(root), edited, this.latest(root), at);
       return edited;
     });
   }
@@ -260,7 +260,7 @@ export class Comments {
       const latest = this.latest(root);
       const document = this.document(root);
       store.deleteComment(comment.id);
-      this.event('comment.deleted', document, comment, root, latest, this.now());
+      this.event('comment.deleted', document, comment, latest, this.now());
     });
   }
 
@@ -302,7 +302,6 @@ export class Comments {
       this.event(
         state === 'resolved' ? 'comment.resolved' : 'comment.reopened',
         this.document(root),
-        changed,
         changed,
         latest,
         at,
@@ -366,15 +365,11 @@ export class Comments {
     return latest;
   }
 
-  /**
-   * Write a comment event in the design's event format. A reply's event
-   * carries its thread root's lines, anchor status and quote.
-   */
+  /** Write a comment event in the design's event format. */
   private event(
     type: string,
     document: DocumentRecord,
     comment: CommentRecord,
-    root: CommentRecord,
     latest: AnchorRecord,
     at: string,
     by?: Actor,
@@ -383,27 +378,42 @@ export class Comments {
     store.appendEvent(
       comment.reviewId,
       type,
-      {
-        comment: comment.id,
-        thread: root.id,
-        repository: document.repository,
-        document: document.path,
-        documentId: document.id,
-        revision: latest.revision,
-        ...(latest.lines && { lines: [latest.lines.start, latest.lines.end] }),
-        anchor: latest.anchor.status,
-        quote: latest.anchor.quote,
-        author: {
-          name: store.userName(comment.author) ?? comment.author,
-          kind: comment.authorKind,
-        },
-        ...(by && { by: { name: by.user.name, kind: by.kind } }),
-        sentToAgent: comment.sentToAgent,
-        reviewer_text: comment.body,
-      },
+      commentEventPayload(store, document, comment, latest, by),
       at,
     );
   }
+}
+
+/**
+ * The payload of an event about `comment`, in the design's event format.
+ * `latest` must be the latest anchor of the comment's thread root, because a
+ * reply's event carries its root's lines, anchor status and quote.
+ */
+export function commentEventPayload(
+  store: Pick<CommentStore, 'userName'>,
+  document: DocumentRecord,
+  comment: CommentRecord,
+  latest: AnchorRecord,
+  by?: Actor,
+): Record<string, unknown> {
+  return {
+    comment: comment.id,
+    thread: comment.threadId ?? comment.id,
+    repository: document.repository,
+    document: document.path,
+    documentId: document.id,
+    revision: latest.revision,
+    ...(latest.lines && { lines: [latest.lines.start, latest.lines.end] }),
+    anchor: latest.anchor.status,
+    quote: latest.anchor.quote,
+    author: {
+      name: store.userName(comment.author) ?? comment.author,
+      kind: comment.authorKind,
+    },
+    ...(by && { by: { name: by.user.name, kind: by.kind } }),
+    sentToAgent: comment.sentToAgent,
+    reviewer_text: comment.body,
+  };
 }
 
 /** Refuse a blank comment, and one over `MAX_COMMENT_BYTES`. */

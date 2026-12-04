@@ -8,7 +8,7 @@ import { nameDocument, type DocumentName } from './naming';
 import type { Context } from './main';
 import { connectClient } from './server';
 
-export const PUBLISH_HELP = `Usage: doc-review publish [--review <id> | --new] [--note <text>] [--anchors <file>] [--json] <file>...
+export const PUBLISH_HELP = `Usage: doc-review publish [--review <id> | --new] [--title <text>] [--note <text>] [--anchors <file>] [--json] <file>...
 
 Uploads the files as new revisions of their documents, and prints the review's
 id and link. A file that matches its document's latest revision is skipped.
@@ -20,6 +20,9 @@ create one.
 Options:
   --review <id>  Publish to this review.
   --new          Start a fresh review, even when one already holds the files.
+  --title <text> The review's title, which says what the review is about. It
+                 names a new review, and renames an existing one. A new review
+                 without it takes the first file's name.
   --note <text>  A change note that the new revisions carry.
   --anchors <file>
                  A JSON file of re-anchoring hints, keyed by the id of each
@@ -55,6 +58,7 @@ export async function publishCommand(args: string[], context: Context): Promise<
     options: {
       review: { type: 'string' },
       new: { type: 'boolean' },
+      title: { type: 'string' },
       note: { type: 'string' },
       anchors: { type: 'string' },
       json: { type: 'boolean' },
@@ -68,6 +72,9 @@ export async function publishCommand(args: string[], context: Context): Promise<
   if (positionals.length === 0) throw new UsageError('Name at least one file to publish.');
   if (values.review !== undefined && values.new) {
     throw new UsageError('Give either --review or --new, not both.');
+  }
+  if (values.title !== undefined && values.title.trim() === '') {
+    throw new UsageError('--title needs a text that is not blank.');
   }
   if (values.note !== undefined && values.note.trim() === '') {
     throw new UsageError('--note needs a text that is not blank.');
@@ -91,6 +98,7 @@ export async function publishCommand(args: string[], context: Context): Promise<
     {
       ...(values.review !== undefined && { review: values.review }),
       ...(values.new && { new: true }),
+      ...(values.title !== undefined && { title: values.title }),
       ...(values.note !== undefined && { note: values.note }),
       ...(anchors !== undefined && { anchors }),
       files: files.map(({ repository, path, content }) => ({ repository, path, content })),

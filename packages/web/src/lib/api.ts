@@ -20,6 +20,8 @@ export interface Review {
   id: string;
   title: string;
   state: 'open' | 'closed';
+  /** The review's author. A browser whose person has this id is an owner browser. */
+  owner: { id: string; name: string };
   documents: ReviewDocument[];
 }
 
@@ -68,8 +70,8 @@ async function sendJson<T>(
     },
     fetchFn,
   );
-  if (response.status === 204) return null;
-  return (await response.json()) as T;
+  const text = await response.text();
+  return text === '' ? null : (JSON.parse(text) as T);
 }
 
 /** Make a request, and turn a network failure or an error status into an `ApiError`. */
@@ -245,6 +247,31 @@ export async function setThreadState(
 ): Promise<void> {
   const action = state === 'resolved' ? 'resolve' : 'reopen';
   await sendJson('POST', `${commentUrl(threadId)}/${action}`, {}, fetchFn);
+}
+
+/** Close the review, so it stays readable but takes no comments. Closing a closed review changes nothing. */
+export async function closeReview(reviewId: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  await sendJson('POST', `${reviewUrl(reviewId)}/close`, {}, fetchFn);
+}
+
+/**
+ * Ask the agent to make the changes it planned and publish them, as
+ * **Update the docs** does. Only an owner browser may ask, on an open review.
+ */
+export async function requestUpdate(
+  reviewId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  await sendJson('POST', `${reviewUrl(reviewId)}/publish-requests`, {}, fetchFn);
+}
+
+/** The address of the review's event stream, which an `EventSource` reads. */
+export function reviewEventsUrl(reviewId: string): string {
+  return `${reviewUrl(reviewId)}/events`;
+}
+
+function reviewUrl(reviewId: string): string {
+  return `/api/v1/reviews/${encodeURIComponent(reviewId)}`;
 }
 
 function commentUrl(commentId: string): string {
