@@ -77,9 +77,9 @@ The design has these non-goals:
   The author is a reviewer too.
 - The **agent** is the Claude Code or Codex session that acts for the author.
   It talks to the server only through the `doc-review` command-line tool.
-- A **checkpoint** records, for one document, which revision a reviewer was
-  reading when they last clicked **Mark as reviewed** on that document. Each
-  reviewer has their own checkpoints, and their default diff starts from
+- A **checkpoint** records, for one document, the newest revision a reviewer
+  has marked as reviewed. Clicking **Mark as reviewed** marks the revision
+  the reviewer is reading. Each reviewer has their own checkpoints, and their default diff starts from
   them. Opening a page
   doesn't prove that someone read it, so only this explicit click moves the
   checkpoint. The click also tells the agent that the reviewer is done with
@@ -90,7 +90,7 @@ The design has these non-goals:
   quote was found. All three refer to the rendered text of one revision.
   When the quote can be traced to the markdown source, the anchor also holds
   its **source span**, the start and end offsets of the quote in that
-  revision's markdown file. A comment on a Mermaid diagram is the
+  revision's stored markdown. A comment on a Mermaid diagram is the
   exception. Its quote is a label from the drawn diagram, which only the
   browser's text holds. Its context also comes from the browser's text,
   and its span covers the diagram's whole fenced block, as described under
@@ -319,15 +319,13 @@ the text:
   inside that range, below the opening fence. Frontmatter blocks and
   rendered HTML comments work the same way.
 
-The anchoring experiment described below measured an earlier alignment
-that handled only continuation lines and code blocks, and it traced 99% of
-characters. The full alignment was measured later, on the 864 distinct
-markdown documents that the same four repositories then held. It traces all
-but about two rendered characters in 100,000, and traces none to the wrong
-place. The rest is text
-that the renderer adds, such as the footnotes heading, and code where a tab
-became spaces. Anchors on that text get no source span, and re-anchoring
-skips step 1 for them.
+The alignment was measured after the anchoring experiment described below,
+on all 864 distinct markdown documents that the experiment's four
+repositories held by then. It traces all but about two rendered characters
+in 100,000, and traces none to the wrong place. The rest is text that the renderer adds, such as the
+footnotes heading, and code where a tab became spaces. Anchors on that text
+get no source span, and re-anchoring skips step 1 for them. The experiment
+itself ran with a partial alignment, as its third conclusion says.
 
 When the agent publishes a new revision, the server re-anchors every open
 root comment on it. It tries these steps in order and stops at the first
@@ -349,9 +347,10 @@ match:
 4. Find the quote with whitespace and inline formatting ignored. This
    reuses the whitespace search of md-redline's `findMatchRange`. A second
    search reads the quote as markdown, so `**bold**` in a quote matches the
-   rendered `bold`. md-redline's tiers mostly pick the occurrence nearest the
-   offset hint, and one fallback takes the first match. We add the context
-   scoring of step 3 to all of them.
+   rendered `bold`. md-redline's exact tier already scores context, but its
+   whitespace and formatting tiers pick the occurrence nearest the offset
+   hint, and its fallbacks take the first match. We add the context scoring
+   of step 3 to both searches.
 5. Find the closest approximate match of the quote near the old position,
    with the `approx-string-match` library that the Hypothesis annotator
    uses. The match must reach a similarity of 0.7, counted as one minus the
@@ -570,7 +569,8 @@ These rules decide what a reviewer sees:
 - The document list groups the documents by repository. A document shows a
   check once the reviewer has marked its latest revision as reviewed, and a
   "new" badge while it has revisions newer than the reviewer's checkpoint.
-  The two never show together. A reviewer who marks an older revision as
+  A document on which the reviewer has no checkpoint shows neither. The two
+  never show together. A reviewer who marks an older revision as
   reviewed, such as the newer side of an older diff, keeps the "new" badge
   and gets no check until they mark the latest revision. Each entry also
   counts the document's open threads.
@@ -656,11 +656,12 @@ it is busy now. The server decides that from the agent's own requests:
 
 - `doc-review watch` holds an open connection, so the agent counts as
   watching while that connection is open.
-- Any other request with the agent token, such as `wait`, `reply`,
-  `comments` or `publish`, counts as watching while it runs and for 10
-  minutes after it ends. A Codex agent that spends a few minutes on an edit
-  therefore still shows as watching. A session that has stopped takes up to
-  10 minutes to show as not watching.
+- A `wait`, `reply`, `comments` or `resolve` request counts as watching
+  while it runs and for 10 minutes after it ends. A Codex agent that spends
+  a few minutes on an edit therefore still shows as watching. A session
+  that has stopped takes up to 10 minutes to show as not watching.
+- A `publish` does not count. The author can run one by hand, and the
+  skill follows every publish with a `watch` or a `wait`, which counts.
 
 Each change goes out as an `agent.status` event, and the page shows either
 "Agent watching since" or "Agent not watching since", with a time.
@@ -1025,7 +1026,7 @@ carries `--title`, joins it the same way.
 | --- | --- | --- |
 | `GET /api/version` | the tool, once per command | Returns the server's version and the oldest tool version it supports, such as `{"version": "0.1.0", "clientVersions": {"min": "0.1.0"}}`. A request with a `Doc-Review-Nonce` header also gets a `tokenProof` field, the lowercase hex HMAC-SHA256 of the header's value, keyed with the agent token. The server leaves `tokenProof` out when the nonce is empty or longer than 256 characters. A request without the header gets the answer above, unchanged. |
 | `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "note"?, "anchors"?, "files": [{"repository", "path", "content"}]}`. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
-| `GET /api/v1/reviews/{id}` | the web client | Returns the review's title and state, and its documents, each with its list of revisions. |
+| `GET /api/v1/reviews/{id}` | the web client and the tool | Returns the review's title and state, and its documents, each with its list of revisions. |
 | `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. |
 | `GET /api/v1/me` | the web client | Returns the signed-in user's id and name, so the page offers editing and deleting only on the user's own comments. |
 | `GET /api/v1/reviews?repository=<name>&path=<path>` | the tool | Lists the caller's reviews that hold the document, newest first, so a command can take one of a review's files in place of its id. One document sits in few reviews, so the list is not paged. |
@@ -1529,8 +1530,9 @@ We write these parts from scratch:
    Pomerium could serve every author, as described under
    [Pomerium later](#pomerium-later). A shared VM needs no install and keeps
    reviews reachable when the author's machine is off. Someone has to run
-   it, though, and it holds several authors' documents. Nothing described
-   under [Distribution](#distribution) ships until this is settled.
+   it, though, and it holds several authors' documents. The tool and the
+   skill ship to other authors, as [Distribution](#distribution) describes,
+   only once this is settled.
 
 ## Milestones
 
@@ -1562,7 +1564,9 @@ clone of `doc-review-server`, as described under
 4. **Later.** Distribution to other authors follows once we decide how they
    get a server. Other candidates include the `pomerium` provider on a
    shared VM, local images, questions from the agent to reviewers, mentions
-   of colleagues, and notifications by email or Teams.
+   of colleagues, and notifications by email or Teams. A second document
+   format first needs a way for its format plugin to read a quote, because
+   the quote search reads every quote through the markdown pipeline.
 
 ### Check results
 

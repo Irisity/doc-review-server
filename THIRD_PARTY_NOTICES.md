@@ -67,10 +67,15 @@ Each entry names the md-redline code first and this repository's copy second.
   - It leaves images as written, and it drops md-redline's asset address.
   - It drops the conversion of Windows paths, and `posixResolve`, which
     `resolveInRepository` replaces.
+  - A `file://` link with a host, such as a link to a network share, becomes
+    the path `//host/path` and gets `data-mdr-local-other`, where md-redline
+    treated it as external and kept its address.
   - Its tests follow those changes. They drop the tests of `posixResolve` and
     of document paths that hold backslashes, which the server refuses. They
     replace the test that left a query-only link and a site-root link as
-    written with tests of the new handling.
+    written with tests of the new handling. The test of a `file://` link with
+    a host expects the network-share path, and a new test checks that such a
+    link stays on the page.
 - The tool list in `src/lib/settings.ts` is
   `packages/core/src/markdown/hidden-comment-prefixes.ts`. The copy keeps the
   table of tools, with each tool's id, label and comment prefixes. It drops the
@@ -91,9 +96,9 @@ Each entry names the md-redline code first and this repository's copy second.
   changes:
   - `slugify` follows GitHub's rules, as github-slugger implements them. It
     keeps Unicode letters, marks and numbers, connector punctuation such as
-    underscores, hyphens and spaces, and it turns each space into its own
-    hyphen, where md-redline's kept only ASCII word characters and collapsed
-    runs of whitespace.
+    the underscore, and hyphens. It turns each space into its own hyphen,
+    where md-redline's kept only ASCII word characters and collapsed runs of
+    whitespace.
   - The doc comment on `slugify` describes those rules.
   - The test drops the expectations that collapsed whitespace and treated tabs
     and newlines as spaces. It adds cases for a character between two spaces,
@@ -134,8 +139,9 @@ Each entry names the md-redline code first and this repository's copy second.
   - A selection inside a Mermaid diagram takes the whole label that holds it,
     and a selection across several labels keeps its selected text. Its
     context comes from that diagram's own text, and `diagramIndex` gives
-    the diagram's place in source order. The two-character minimum applies
-    only outside diagrams.
+    the diagram's place in source order. md-redline ignores a selection
+    shorter than two characters, and the copy keeps that minimum only
+    outside diagrams.
   - It adds `textStartOf`, which measures a label's offset from its first
     visible text node, so the text of a diagram's style sheet doesn't count.
   - The test drops the `@vitest-environment jsdom` line, because every web
@@ -213,9 +219,11 @@ Each entry names the md-redline code first and this repository's copy second.
   - `CommentCard` drops md-redline's anchor repair, context menu, compact mode
     and resolve modes. It shows a comment's author, time and whether it went
     to the agent, and renders its text as text.
-  - `ThreadCard` takes md-redline's thread actions group and its accessible
-    name from md-redline's `CommentCard`. It shows the quote, the original quote when it differs, the anchor
-    status, the replies, a reply form, and Resolve or Reopen.
+  - `ThreadCard` keeps the accessible name of md-redline's `ThreadCard`,
+    "Comment by" the author "on" the quote. It takes the "Thread actions"
+    group from md-redline's `CommentCard`. It shows the quote, the original
+    quote when it differs, the anchor status, the replies, a reply form, and
+    Resolve or Reopen.
   - `CommentsRail` keeps md-redline's anchored cards, which sit at the tops
     that `useMarginLayout` gives and stay hidden until measured. It drops the
     list density, bulk actions and the empty-gutter handling.

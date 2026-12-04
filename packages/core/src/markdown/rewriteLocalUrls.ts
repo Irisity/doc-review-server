@@ -101,14 +101,14 @@ function classifyBareUrl(url: string): ClassifiedUrl {
 
   // file:// URLs become absolute filesystem paths.
   // file:///abs/path → path starts with '/' (valid absolute).
-  // file://host/path → UNC-style; path does not start with '/'; treat as external.
+  // file://host/path → a network share, kept as the UNC-style path //host/path.
+  // A browser won't follow either from the review page, so both stay local.
   if (url.startsWith('file://')) {
     const stripped = url.slice('file://'.length);
     const { path, fragment } = splitFragment(stripped);
     const { path: noQuery } = splitQuery(path);
     const decoded = safeDecode(noQuery);
-    if (!decoded.startsWith('/')) return { kind: 'external' };
-    return { kind: 'absolute', path: decoded, fragment };
+    return { kind: 'absolute', path: decoded.startsWith('/') ? decoded : `//${decoded}`, fragment };
   }
 
   // Any other scheme (https:, mailto:, data:, tel:, etc.) is external.

@@ -68,13 +68,13 @@ under the document. The document list counts each document's open threads.
 | `--json` | Prints the server's answer as one JSON object. When the command started a server, the object also holds `serverLog`, the path of that server's log. |
 | `--help` | Prints the options of `publish`. |
 
-Without `--review`, `publish` continues the newest review that holds any of the files, and it
-reopens that review when it is closed. It skips
-each file whose content has not changed since its document's latest revision.
+Without `--review`, `publish` continues the newest review that holds any of the files. Publishing
+to a closed review reopens it, with or without `--review`. It skips each file whose content has not
+changed since its document's latest revision, ignoring differences in line endings.
 
 Each new revision carries every open comment on its document to the text it was made on. When the
 agent rewrote a comment's text, a hint file tells the server where the text went. The file holds
-one JSON object, keyed by the id of each thread whose quoted text changed. Each value is either `{"quote": "<new text>"}`, with the new text copied exactly from the
+one JSON object, keyed by the id of each open thread whose quoted text changed. Each value is either `{"quote": "<new text>"}`, with the new text copied exactly from the
 edited file, or `"removed"` when the text is gone:
 
 ```json
@@ -106,7 +106,7 @@ To start the server yourself, such as on another port, run:
 <clone>/bin/doc-review-server stop
 ```
 
-A server you start this way runs in the foreground and logs to standard output. Stop it with
+A server you start this way runs in the foreground and logs to the terminal. Stop it with
 Ctrl+C, or with `doc-review-server stop` from another terminal. `stop` stops whichever server the
 data directory records, including one that `doc-review` started.
 
@@ -161,7 +161,8 @@ home folder.
 The corpus tests check rendering and anchoring against real documents from other Irisity
 repositories. Those
 documents have their own access rules, so the corpus lives outside this repository, in
-`~/doc-review-corpus`. Build it once. The script's first argument is the output folder, which
+`~/doc-review-corpus`. When `DOC_REVIEW_CORPUS` is set, the corpus lives in the folder it names
+instead, so give that folder in place of `~/doc-review-corpus` in the commands below. Build it once. The script's first argument is the output folder, which
 must be empty or missing. Each further argument is a local checkout of a git repository. The
 corpus comes from these four:
 
@@ -170,5 +171,6 @@ node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi
 ```
 
 To rebuild the corpus after those repositories change, delete the folder and run the command
-again. Once the corpus exists, `npm test` runs the corpus tests too. Run them before you call a
+again. `npm test` runs the corpus tests whenever the corpus folder exists, and also when
+`DOC_REVIEW_CORPUS` is set, in which case they fail if its folder is missing. Run them before you call a
 change to `packages/core` or `packages/web` done. `AGENTS.md` tells agents to do that.

@@ -84,8 +84,12 @@ describe('classifyUrl', () => {
     });
   });
 
-  it('classifies file:// URLs with a host as external', () => {
-    expect(classifyUrl('file://host/share/x.png')).toEqual({ kind: 'external' });
+  it('classifies file:// URLs with a host as network-share paths', () => {
+    expect(classifyUrl('file://host/share/x.png')).toEqual({
+      kind: 'absolute',
+      path: '//host/share/x.png',
+      fragment: undefined,
+    });
   });
 
   it('classifies POSIX-absolute paths as absolute', () => {
@@ -358,6 +362,12 @@ describe('rewriteLocalUrls plugin', () => {
     expect(out).toContain('href="#"');
     expect(out).toContain('data-mdr-local-other="/home/me/notes.md"');
     expect(out).not.toContain('data-mdr-local-md');
+  });
+
+  it('marks a file:// anchor with a host as a file the review lacks', () => {
+    const out = runPlugin('<a href="file://fileserver/team/spec.pdf">x</a>', FILE);
+    expect(out).toContain('href="#"');
+    expect(out).toContain('data-mdr-local-other="//fileserver/team/spec.pdf"');
   });
 
   it('handles uppercase .MD case-insensitively', () => {

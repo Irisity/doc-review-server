@@ -161,7 +161,10 @@ The list runs from the decision that shapes the most work to the one that shapes
    same moment, so the tool first reads the address again, and uses the other command's server when
    one answers there. Otherwise it prints the end of `server.log` and two fixes: free the port, or
    start `doc-review-server --port <n>` by hand, and the address file then leads the tool to that
-   server `(confirmed with user)`. The detached server writes its log to `server.log` in the data
+   server `(confirmed with user)`. A process that answers at the recorded address but can't prove
+   it holds the agent token counts as no server, as the design's
+   [Security](../../docs/design.md#security) section says. When that process holds the port, the
+   start fails with the same error and the same two fixes, and the tool never sends it the token. The detached server writes its log to `server.log` in the data
    directory, and `publish` prints that path, so its output never disappears with the agent's
    session. The server records its process id next to its address, and `doc-review-server stop`
    stops it. A running `watch` can't tell a stop from a crash, so it starts the server again. The
@@ -200,7 +203,10 @@ The list runs from the decision that shapes the most work to the one that shapes
    tool and the tool's stop with an upgrade instruction all exist from phase 2. The instruction
    tells the author to pull the clone and run `npm run build`. Every later phase
    then already has them, and every tool built from this milestone's code already knows how to stop once
-   a later server drops its version.
+   a later server drops its version. Milestone 2 cuts no release and keeps the version at 0.1.0.
+   Its server and tool always come from the same clone, so they always match. The first release
+   comes with distribution, which waits on the design's
+   [open question](../../docs/design.md#open-questions).
 
 ## Assumptions
 
@@ -223,8 +229,8 @@ The list runs from the decision that shapes the most work to the one that shapes
   [milestones](../../docs/design.md#milestones) explain the split.
 - **The corpus tests run only where the corpus exists.** A change that breaks anchoring on a real
   document passes on a machine without the corpus. The committed documents cover the known cases,
-  and the agent runs the corpus tests before it calls a change to the core package done, as
-  [Testing](#testing) says.
+  and the agent runs the corpus tests before it calls a change to `packages/core` or
+  `packages/web` done, as [Testing](#testing) says.
 - **Codex gets less testing than Claude Code.** Claude Code is the main agent `(confirmed with
   user)`. The end-to-end tests play the agent with a script, and only a manual run covers a real
   Codex session.
@@ -234,17 +240,29 @@ The list runs from the decision that shapes the most work to the one that shapes
   The tool's next command then starts a new server, as after a crash. A stop lasts only once
   no agent is watching, because a running `watch` starts the server again. A crash shows only in
   `server.log`, and the tool's next command starts a new server.
+- **Only a mouse selection opens the comment form.** The selection code copied from md-redline
+  acts on a mouse release, and on the keyboard it handles only Escape. A reader who selects text
+  with the keyboard, such as with Shift and the arrow keys in caret browsing, can't start a
+  comment.
 - **A server restart closes every open watch.** `watch` reconnects with the same token and resumes
   from its cursor, as the design describes. Events written while `watch` reconnects wait in the
   store, so the only cost is the delay.
 
 ## Open questions
 
-None.
+1. **Does the server refuse an agent reply on a thread that a reviewer resolved while the agent
+   wrote it?** The server accepts such a reply today, and the reviewer sees it in a resolved
+   thread. The design tells the agent not to answer a thread resolved before it replied, but no
+   server rule covers the race. Refusing the reply adds a 409 answer to
+   `POST /api/v1/comments/{id}/replies` and a race rule to the design. Phase 4 settles this before
+   it builds the agent loop.
 
 ## Proposed solution
 
-The four workspaces split the design's parts as follows.
+The four workspaces and the skill split the design's parts as follows, once the milestone is done.
+Phases 1 to 3 have built rendering, publishing, the web client's reading view, and comments with
+re-anchoring. Phase 4 builds the event stream, agent status, `watch`, `wait`, `close`, the cursors
+and the skill, and phase 5 builds the diffs, checkpoints and the banner for new revisions.
 
 - **`packages/core`** holds the format plugin interface and the markdown plugin. The plugin wraps
   md-redline's pipeline, produces the rendered text with a source offset for each character, and
@@ -293,7 +311,7 @@ process that reused the id.
 The HTTP API, the event stream and the tool's output are new, and this repository holds both
 producer and consumer of each. The design's [Event format](../../docs/design.md#event-format) and
 [Versioning](../../docs/design.md#versioning) set their shape. No older tool exists yet, so no
-compatibility test has anything to run against until the release after this milestone.
+compatibility test has anything to run against until the first release, as decision 12 says.
 
 ### Security
 
@@ -461,8 +479,8 @@ later phase, and phase 5 adds the diff to their run.
   marker cases removed.
 - **Text parity.** It runs from phase 1 on the committed documents, and on the corpus when
   present. The browser side runs in headless Chromium. Phase 2 turned code highlighting on in it.
-- **Corpus runs.** The agent runs the corpus tests before it calls any change to `packages/core`
-  done, because they run only where the corpus exists. `AGENTS.md` holds the rule, including how
+- **Corpus runs.** The agent runs the corpus tests before it calls any change to `packages/core` or
+  `packages/web` done, because they run only where the corpus exists. `AGENTS.md` holds the rule, including how
   to rebuild a missing corpus.
 - **Anchoring corpus.** It runs in phase 3, and it fails on any comment placed on wrong text.
 - **API tests.** They run against a server on a temporary data directory. A fake sign-in provider
@@ -477,7 +495,7 @@ later phase, and phase 5 adds the diff to their run.
   own home folder. They also set `DOC_REVIEW_PORT` to a free port.
 - **End-to-end tests.** Playwright drives two browsers as two reviewers, through the fake
   sign-in provider, while a script plays the agent through the tool. The tests run from
-  publishing through comments, replies, a new revision and the diff.
+  publishing through comments, replies and a new revision, and phase 5 adds the diff.
 - **Compatibility tests.** None yet. No earlier release of the tool exists.
 
 These stay uncovered:
