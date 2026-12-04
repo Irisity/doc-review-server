@@ -7,8 +7,8 @@ under `.docs/plans/`, a folder that `ls` hides because its name starts with a do
 
 It has two programs:
 
-- `doc-review-server` is the server. It keeps every review in a SQLite database. It will serve
-  the web client, which this build does not include yet.
+- `doc-review-server` is the server. It keeps every review in a SQLite database, and it serves
+  the web client, the page in the browser where you read each review.
 - `doc-review` is the command-line tool that the agent runs. It publishes revisions to the server,
   and starts the server when none is running.
 
@@ -29,7 +29,8 @@ npm install
 npm run build
 ```
 
-`npm run build` writes the bundles that the launchers in `bin/` run. Run it again after every pull.
+`npm run build` writes the bundles that the launchers in `bin/` run, and it builds the web client
+into `packages/web/dist`, where the server finds it. Run it again after every pull.
 
 ## Run
 
@@ -42,8 +43,13 @@ document from inside the repository it belongs to:
 
 The command prints the review's id and its link, which ends with the same id. When no server is
 running, the command starts one in the background and prints the path of its log. Later
-`doc-review` commands reuse that server. Until the web client arrives, the review link answers
-with an error page.
+`doc-review` commands reuse that server.
+
+Open the review link in a browser to read the review. The page opens the review's first document
+at its latest revision. The left panel lists the review's documents and the outline of the one you
+are reading, and the top bar lets you pick an older revision. **Display** in the top bar sets the
+font and a light, dark or system theme, and the browser keeps your choice. This build has no
+comments yet, so a reviewer can read each revision but can't comment on it.
 
 `doc-review publish` takes these options:
 
@@ -55,7 +61,8 @@ with an error page.
 | `--json` | Prints the server's answer as one JSON object. When the command started a server, the object also holds `serverLog`, the path of that server's log. |
 | `--help` | Prints the options of `publish`. |
 
-Without `--review`, `publish` continues the newest review that holds any of the files. It skips
+Without `--review`, `publish` continues the newest review that holds any of the files, and it
+reopens that review when it is closed. It skips
 each file whose content has not changed since its document's latest revision.
 
 `doc-review --version` prints the tool's version, and `doc-review --help` lists its commands.
@@ -91,7 +98,8 @@ data directory records, including one that `doc-review` started.
 The server keeps its state in the data directory, which only your operating system account can
 read. It holds these files:
 
-- `doc-review.db` is the SQLite database with every review. Delete it to remove every review.
+- `doc-review.db` is the SQLite database with every review. To remove every review, stop the
+  server and delete it.
 - `agent-token` is the token that `doc-review` sends, so the server can tell the agent's requests
   from a browser's.
 - `cookie-key` is the key that will sign reviewer cookies once colleagues can join a review.
@@ -112,17 +120,19 @@ way revokes every reviewer cookie.
 | `npm run format` | Formats every file with Prettier. |
 
 The tests never touch your own server or data directory. Each test that starts a process gives it a
-temporary home folder, data directory and port.
+temporary data directory and port, and each test that starts a server also gives it a temporary
+home folder.
 
 The corpus tests check rendering against real documents from other Irisity repositories. Those
 documents have their own access rules, so the corpus lives outside this repository, in
-`~/doc-review-corpus`. Build it once.
-The script's first argument is the output folder, and each further argument is a local checkout
-of `irisplus-ent`, `rnd-workflow`, `common-audit-log` or `go-common`:
+`~/doc-review-corpus`. Build it once. The script's first argument is the output folder, which
+must be empty or missing. Each further argument is a local checkout of a git repository. The
+corpus comes from these four:
 
 ```
 node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi/rnd-workflow ~/innovi/common-audit-log ~/innovi/go-common
 ```
 
-`npm test` then runs the corpus tests too. Run them before you call a change to `packages/core` done.
+To rebuild the corpus after those repositories change, delete the folder and run the command
+again. `npm test` then runs the corpus tests too. Run them before you call a change to `packages/core` done.
 `AGENTS.md` tells agents to do that.

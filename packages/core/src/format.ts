@@ -40,6 +40,16 @@ export interface LineRange {
   end: number;
 }
 
+/** What a format may use about the document while it renders a revision. */
+export interface RenderContext {
+  /**
+   * The document's path from its repository's root, such as `docs/design.md`.
+   * Links in the document resolve against it. The path changes only
+   * attributes of the HTML, never the rendered text.
+   */
+  path?: string;
+}
+
 /** One revision rendered for reading. */
 export interface RenderedRevision {
   /** Sanitized HTML, with source positions on its blocks. */
@@ -60,7 +70,7 @@ export interface FormatPlugin {
    * that `normalize` would change gives rendered text that the browser can't
    * reproduce.
    */
-  render(source: string): RenderedRevision;
+  render(source: string, context?: RenderContext): RenderedRevision;
   /**
    * The source span that rendered text `[start, end)` came from, or null when
    * the range is empty or either end can't be traced.

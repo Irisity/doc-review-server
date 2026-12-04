@@ -3,8 +3,8 @@
 ## Shared guides and skills
 Most guides this file names live in `deps/rnd-workflow`, a git submodule that holds the guides,
 skills and agents every Irisity R&D repository shares. A new clone or worktree leaves that folder
-empty. In Claude Code, a SessionStart hook fetches it and links its skills, so run the commands
-below only when `deps/rnd-workflow` is empty. In Codex and Copilot, run them from the repository
+empty. In Claude Code, a SessionStart hook fetches it and links its skills and agents, so run the
+commands below only when `deps/rnd-workflow` is empty. In Codex and Copilot, run them from the repository
 root at the start of every session.
 
 ```
@@ -15,8 +15,8 @@ deps/rnd-workflow/scripts/link-into-consumer.sh
 
 The second command keeps the moved submodule pointer out of `git status` and out of your commits.
 When `git status` lists `deps/rnd-workflow` as modified, run it again, and never commit that
-change. The third links the shared skills and agents into `.claude/` and `.agents/`. Never commit
-those links. If the first command fails and the folder stays empty, say so before you continue
+change. The third links the shared skills into `.claude/` and `.agents/`, and the shared agents
+into `.claude/`. If the first command fails and the folder stays empty, say so before you continue
 without the guides.
 
 ## Reading referenced docs
@@ -59,8 +59,8 @@ Before adding or changing any HTTP endpoint, read and follow `deps/rnd-workflow/
 ## Code copied from md-redline
 When you copy code from md-redline, take it from commit `250bd6a`, which is MIT-licensed. Keep
 md-redline's copyright and permission notice at the top of each copied file, and list the file in
-`THIRD_PARTY_NOTICES.md`. The first copy creates that file. Keep the notice when you change a
-copied file.
+`THIRD_PARTY_NOTICES.md`, with each change the copy makes. Keep the notice when you change a
+copied file, and update its entry in `THIRD_PARTY_NOTICES.md`.
 
 ## Test corpus
 Tests that check anchoring and rendered text against real documents read them from

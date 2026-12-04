@@ -26,7 +26,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { posixDirname, posixResolve, classifyUrl, getExt } from './rewriteLocalUrls';
+import { posixDirname, classifyUrl, getExt } from './rewriteLocalUrls';
 
 describe('posixDirname', () => {
   it('returns the parent of a file path', () => {
@@ -43,49 +43,6 @@ describe('posixDirname', () => {
 
   it('handles trailing slash on a directory', () => {
     expect(posixDirname('/Users/me/notes/')).toBe('/Users/me');
-  });
-});
-
-describe('posixResolve', () => {
-  it('resolves a same-directory relative path', () => {
-    expect(posixResolve('/Users/me/notes', './file.md')).toBe('/Users/me/notes/file.md');
-  });
-
-  it('resolves a parent-directory relative path', () => {
-    expect(posixResolve('/Users/me/notes', '../other/file.md')).toBe('/Users/me/other/file.md');
-  });
-
-  it('resolves a bare relative path (no leading dot)', () => {
-    expect(posixResolve('/Users/me/notes', 'sub/file.md')).toBe('/Users/me/notes/sub/file.md');
-  });
-
-  it('collapses multiple "../" segments', () => {
-    expect(posixResolve('/a/b/c/d', '../../x.md')).toBe('/a/b/x.md');
-  });
-
-  it('does not climb above root', () => {
-    expect(posixResolve('/a', '../../../x.md')).toBe('/x.md');
-  });
-
-  it('returns absolute paths unchanged', () => {
-    expect(posixResolve('/Users/me', '/abs/file.md')).toBe('/abs/file.md');
-  });
-
-  it('does not produce an absolute path when base is empty', () => {
-    expect(posixResolve('', 'file.md')).toBe('file.md');
-  });
-
-  it('handles "." segments', () => {
-    expect(posixResolve('/a/b', './c/./d.md')).toBe('/a/b/c/d.md');
-  });
-
-  it('does not climb above a Windows drive root', () => {
-    expect(posixResolve('C:/a', '../../img.png')).toBe('C:/img.png');
-  });
-
-  it('preserves a UNC share root', () => {
-    expect(posixResolve('//server/share/docs', '../img.png')).toBe('//server/share/img.png');
-    expect(posixResolve('//server/share', '../../img.png')).toBe('//server/share/img.png');
   });
 });
 
@@ -280,7 +237,7 @@ describe('getExt', () => {
 import { unified } from 'unified';
 import rehypeParse from 'rehype-parse';
 import rehypeStringify from 'rehype-stringify';
-import { rewriteLocalUrls } from './rewriteLocalUrls';
+import { resolveInRepository, rewriteLocalUrls } from './rewriteLocalUrls';
 
 function runPlugin(html: string, filePath?: string): string {
   const file = unified()
@@ -291,32 +248,62 @@ function runPlugin(html: string, filePath?: string): string {
   return String(file);
 }
 
+describe('resolveInRepository', () => {
+  it('resolves a relative link against the linking document folder', () => {
+    expect(
+      resolveInRepository({ kind: 'relative', path: '../b/c.md', fragment: undefined }, 'docs/a'),
+    ).toBe('docs/b/c.md');
+  });
+
+  it('starts a link that begins with a slash at the repository root', () => {
+    expect(
+      resolveInRepository({ kind: 'absolute', path: '/README.md', fragment: undefined }, 'docs/a'),
+    ).toBe('README.md');
+  });
+
+  it('resolves nothing for a link that climbs above the repository root', () => {
+    expect(
+      resolveInRepository({ kind: 'relative', path: '../../x.md', fragment: undefined }, 'docs'),
+    ).toBeNull();
+    expect(
+      resolveInRepository({ kind: 'absolute', path: '/../x.md', fragment: undefined }, 'docs'),
+    ).toBeNull();
+  });
+
+  it('resolves nothing for a relative link without a document folder', () => {
+    expect(
+      resolveInRepository({ kind: 'relative', path: 'x.md', fragment: undefined }, null),
+    ).toBeNull();
+  });
+
+  it('resolves a relative link from a document at the repository root', () => {
+    expect(
+      resolveInRepository({ kind: 'relative', path: './docs/x.md', fragment: undefined }, ''),
+    ).toBe('docs/x.md');
+  });
+});
+
 describe('rewriteLocalUrls plugin', () => {
-  const FILE = '/Users/me/notes/index.md';
+  const FILE = 'docs/notes/index.md';
 
-  it('rewrites a relative image src to /api/asset', () => {
+  it('leaves a relative image src as written', () => {
     const out = runPlugin('<img src="./diagram.png" alt="d">', FILE);
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('/Users/me/notes/diagram.png')}"`,
-    );
+    expect(out).toContain('src="./diagram.png"');
   });
 
-  it('rewrites a parent-directory relative image src', () => {
+  it('leaves a parent-directory relative image src as written', () => {
     const out = runPlugin('<img src="../assets/logo.svg" alt="l">', FILE);
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('/Users/me/assets/logo.svg')}"`,
-    );
+    expect(out).toContain('src="../assets/logo.svg"');
   });
 
-  it('rewrites a POSIX-absolute image src', () => {
+  it('leaves an image src that starts at the repository root as written', () => {
     const out = runPlugin('<img src="/abs/img.png" alt="">', FILE);
-    expect(out).toContain(`src="/api/asset?path=${encodeURIComponent('/abs/img.png')}"`);
+    expect(out).toContain('src="/abs/img.png"');
   });
 
-  it('drops the fragment from an image src', () => {
+  it('keeps the fragment on an image src', () => {
     const out = runPlugin('<img src="./img.png#small" alt="">', FILE);
-    expect(out).toContain(`src="/api/asset?path=${encodeURIComponent('/Users/me/notes/img.png')}"`);
-    expect(out).not.toContain('#small');
+    expect(out).toContain('src="./img.png#small"');
   });
 
   it('leaves an https image src unchanged', () => {
@@ -329,49 +316,66 @@ describe('rewriteLocalUrls plugin', () => {
     expect(out).toContain('src="./script.sh"');
   });
 
-  it('handles uppercase image extensions case-insensitively', () => {
+  it('leaves an image with an uppercase extension as written', () => {
     const out = runPlugin('<img src="./PHOTO.JPG" alt="">', FILE);
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('/Users/me/notes/PHOTO.JPG')}"`,
-    );
+    expect(out).toContain('src="./PHOTO.JPG"');
   });
 
   it('rewrites a relative .md anchor href to data attributes', () => {
     const out = runPlugin('<a href="./other.md">x</a>', FILE);
     expect(out).toContain('href="#"');
-    expect(out).toContain(`data-mdr-local-md="${'/Users/me/notes/other.md'}"`);
+    expect(out).toContain('data-mdr-local-md="docs/notes/other.md"');
     expect(out).not.toContain('data-mdr-fragment');
   });
 
   it('preserves the fragment on a .md anchor', () => {
     const out = runPlugin('<a href="./other.md#intro">x</a>', FILE);
     expect(out).toContain('href="#"');
-    expect(out).toContain(`data-mdr-local-md="${'/Users/me/notes/other.md'}"`);
+    expect(out).toContain('data-mdr-local-md="docs/notes/other.md"');
     expect(out).toContain('data-mdr-fragment="intro"');
   });
 
-  it('rewrites a POSIX-absolute .md anchor', () => {
+  it('resolves a .md anchor that starts with a slash from the repository root', () => {
     const out = runPlugin('<a href="/abs/other.md">x</a>', FILE);
     expect(out).toContain('href="#"');
-    expect(out).toContain('data-mdr-local-md="/abs/other.md"');
+    expect(out).toContain('data-mdr-local-md="abs/other.md"');
+  });
+
+  it('resolves a .md anchor in a parent folder', () => {
+    const out = runPlugin('<a href="../../README.md">x</a>', FILE);
+    expect(out).toContain('data-mdr-local-md="README.md"');
+  });
+
+  it('marks a .md anchor above the repository root as a file the review lacks', () => {
+    const out = runPlugin('<a href="../../../outside.md">x</a>', FILE);
+    expect(out).toContain('href="#"');
+    expect(out).toContain('data-mdr-local-other="../../../outside.md"');
+    expect(out).not.toContain('data-mdr-local-md');
+  });
+
+  it('marks a file:// .md anchor as a file the review lacks', () => {
+    const out = runPlugin('<a href="file:///home/me/notes.md">x</a>', FILE);
+    expect(out).toContain('href="#"');
+    expect(out).toContain('data-mdr-local-other="/home/me/notes.md"');
+    expect(out).not.toContain('data-mdr-local-md');
   });
 
   it('handles uppercase .MD case-insensitively', () => {
     const out = runPlugin('<a href="./OTHER.MD">x</a>', FILE);
-    expect(out).toContain('data-mdr-local-md="/Users/me/notes/OTHER.MD"');
+    expect(out).toContain('data-mdr-local-md="docs/notes/OTHER.MD"');
   });
 
-  it('marks a non-.md local anchor so a click cannot navigate the app', () => {
+  it('marks a non-.md local anchor so a click cannot leave the review', () => {
     const out = runPlugin('<a href="./script.sh">x</a>', FILE);
     expect(out).toContain('href="#"');
-    expect(out).toContain('data-mdr-local-other="/Users/me/notes/script.sh"');
+    expect(out).toContain('data-mdr-local-other="docs/notes/script.sh"');
     expect(out).not.toContain('data-mdr-local-md');
   });
 
-  it('marks a local folder link as one md-redline cannot open', () => {
+  it('marks a local folder link as one the review cannot open', () => {
     const out = runPlugin('<a href="/abs/docs/">x</a>', FILE);
     expect(out).toContain('href="#"');
-    expect(out).toContain('data-mdr-local-other="/abs/docs/"');
+    expect(out).toContain('data-mdr-local-other="abs/docs/"');
   });
 
   it('drops rewriter attributes that raw HTML wrote itself', () => {
@@ -389,23 +393,42 @@ describe('rewriteLocalUrls plugin', () => {
     expect(out).not.toContain('data-mdr-local-other');
   });
 
-  it('leaves a query-only link and an app-root link as written', () => {
-    expect(runPlugin('<a href="?tab=2">x</a>', FILE)).toContain('href="?tab=2"');
-    const appRoot = runPlugin('<a href="/?file=/abs/a.md">x</a>', FILE);
-    expect(appRoot).toContain('href="/?file=/abs/a.md"');
-    expect(appRoot).not.toContain('data-mdr-local');
+  it('marks a query-only link as a link to the document itself', () => {
+    const out = runPlugin('<a href="?tab=2">x</a>', 'docs/design.md');
+    expect(out).toContain('href="#"');
+    expect(out).toContain('data-mdr-local-md="docs/design.md"');
+  });
+
+  it('keeps the fragment of a query-only link to the document itself', () => {
+    const out = runPlugin('<a href="?plain=1#setup">x</a>', 'docs/design.md');
+    expect(out).toContain('href="#"');
+    expect(out).toContain('data-mdr-local-md="docs/design.md"');
+    expect(out).toContain('data-mdr-fragment="setup"');
+  });
+
+  it('leaves a query-only link as written when the document has no path', () => {
+    expect(runPlugin('<a href="?tab=2">x</a>')).toContain('href="?tab=2"');
+  });
+
+  it('marks a site-root link as one the review cannot open', () => {
+    for (const href of ['/', '/?file=/abs/a.md']) {
+      const out = runPlugin(`<a href="${href}">x</a>`, FILE);
+      expect(out).toContain('href="#"');
+      expect(out).toContain('data-mdr-local-other="/"');
+      expect(out).not.toContain('data-mdr-local-md');
+    }
   });
 
   it('carries the line of an editor-style .md:N link', () => {
     const out = runPlugin('<a href="/abs/bank.md:1700">x</a>', FILE);
     expect(out).toContain('href="#"');
-    expect(out).toContain('data-mdr-local-md="/abs/bank.md"');
+    expect(out).toContain('data-mdr-local-md="abs/bank.md"');
     expect(out).toContain('data-mdr-line="1700"');
   });
 
   it('carries the line of a relative .md:N link', () => {
     const out = runPlugin('<a href="other.md:12">x</a>', FILE);
-    expect(out).toContain('data-mdr-local-md="/Users/me/notes/other.md"');
+    expect(out).toContain('data-mdr-local-md="docs/notes/other.md"');
     expect(out).toContain('data-mdr-line="12"');
   });
 
@@ -458,17 +481,23 @@ describe('rewriteLocalUrls plugin', () => {
 
   it('handles percent-encoded paths', () => {
     const out = runPlugin('<a href="./my%20file.md">x</a>', FILE);
-    expect(out).toContain(`data-mdr-local-md="${'/Users/me/notes/my file.md'}"`);
+    expect(out).toContain('data-mdr-local-md="docs/notes/my file.md"');
+  });
+
+  it('resolves a relative .md anchor from a document at the repository root', () => {
+    const out = runPlugin('<a href="docs/plan.md">x</a>', 'README.md');
+    expect(out).toContain('data-mdr-local-md="docs/plan.md"');
   });
 
   it('no-ops relative paths when filePath is undefined', () => {
-    const out = runPlugin('<img src="./img.png" alt="">');
-    expect(out).toContain('src="./img.png"');
+    const out = runPlugin('<a href="./other.md">x</a>');
+    expect(out).toContain('href="./other.md"');
+    expect(out).not.toContain('data-mdr-local');
   });
 
-  it('still rewrites absolute paths when filePath is undefined', () => {
-    const out = runPlugin('<img src="/abs/img.png" alt="">');
-    expect(out).toContain(`src="/api/asset?path=${encodeURIComponent('/abs/img.png')}"`);
+  it('still resolves links from the repository root when filePath is undefined', () => {
+    const out = runPlugin('<a href="/abs/other.md">x</a>');
+    expect(out).toContain('data-mdr-local-md="abs/other.md"');
   });
 
   it('leaves an anchor without href alone', () => {
@@ -479,65 +508,5 @@ describe('rewriteLocalUrls plugin', () => {
   it('leaves an image without src alone', () => {
     const out = runPlugin('<img alt="">', FILE);
     expect(out).toContain('<img alt="">');
-  });
-});
-
-describe('rewriteLocalUrls plugin — Windows base paths', () => {
-  // On Windows the server hands the client a backslash path
-  // (e.g. C:\Users\me\notes\index.md). The base directory for resolving
-  // relative image/link targets must be derived from it correctly, so a
-  // relative image resolves against the document's directory rather than
-  // collapsing to the launch cwd.
-  const WIN_FILE = 'C:\\Users\\me\\notes\\index.md';
-
-  it('resolves a relative image against the document directory', () => {
-    const out = runPlugin('<img src="./diagram.png" alt="d">', WIN_FILE);
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('C:/Users/me/notes/diagram.png')}"`,
-    );
-  });
-
-  it('resolves a bare relative image (no leading dot)', () => {
-    const out = runPlugin('<img src="assets/logo.svg" alt="l">', WIN_FILE);
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('C:/Users/me/notes/assets/logo.svg')}"`,
-    );
-  });
-
-  it('resolves a parent-directory relative image', () => {
-    const out = runPlugin('<img src="../assets/logo.svg" alt="l">', WIN_FILE);
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('C:/Users/me/assets/logo.svg')}"`,
-    );
-  });
-
-  it('resolves a relative .md anchor against the document directory', () => {
-    const out = runPlugin('<a href="./other.md">x</a>', WIN_FILE);
-    expect(out).toContain('href="#"');
-    expect(out).toContain('data-mdr-local-md="C:/Users/me/notes/other.md"');
-  });
-
-  it('does not climb above the drive root', () => {
-    const out = runPlugin('<img src="../../diagram.png" alt="d">', 'C:\\notes\\index.md');
-    expect(out).toContain(`src="/api/asset?path=${encodeURIComponent('C:/diagram.png')}"`);
-  });
-
-  it('preserves UNC share roots', () => {
-    const out = runPlugin(
-      '<img src="../diagram.png" alt="d">',
-      '\\\\server\\share\\notes\\index.md',
-    );
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('//server/share/diagram.png')}"`,
-    );
-  });
-});
-
-describe('rewriteLocalUrls plugin — POSIX paths with backslashes', () => {
-  it('preserves a backslash that is part of a POSIX directory name', () => {
-    const out = runPlugin('<img src="./diagram.png" alt="d">', '/tmp/team\\docs/index.md');
-    expect(out).toContain(
-      `src="/api/asset?path=${encodeURIComponent('/tmp/team\\docs/diagram.png')}"`,
-    );
   });
 });

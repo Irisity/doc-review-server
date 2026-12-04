@@ -1,4 +1,5 @@
 import js from '@eslint/js';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
@@ -13,9 +14,13 @@ export default defineConfig([
     languageOptions: { ecmaVersion: 2023, globals: globals['shared-node-browser'] },
   },
   {
-    files: ['packages/web/src/**/*.ts'],
-    ignores: ['packages/web/src/**/*.test.ts'],
-    extends: [js.configs.recommended, tseslint.configs.recommended],
+    files: ['packages/web/src/**/*.{ts,tsx}', 'packages/web/vite.config.ts'],
+    ignores: ['packages/web/src/**/*.test.{ts,tsx}'],
+    extends: [
+      js.configs.recommended,
+      tseslint.configs.recommended,
+      reactHooks.configs.flat['recommended-latest'],
+    ],
     languageOptions: { ecmaVersion: 2023, globals: globals.browser },
   },
   {
@@ -31,7 +36,7 @@ export default defineConfig([
   },
   {
     files: [
-      'packages/*/src/**/*.test.ts',
+      'packages/*/src/**/*.test.{ts,tsx}',
       'packages/*/test/**/*.ts',
       'packages/*/vitest.config.ts',
       'vitest.config.ts',

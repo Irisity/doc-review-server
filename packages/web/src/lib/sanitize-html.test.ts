@@ -57,8 +57,8 @@ describe('sanitizeRenderedMarkdown on pipeline output', () => {
   });
 
   it('keeps local-md data attributes on local links', () => {
-    const html = renderAndSanitize('[spec](./other.md#intro)', '/docs/readme.md');
-    expect(html).toContain('data-mdr-local-md="/docs/other.md"');
+    const html = renderAndSanitize('[spec](./other.md#intro)', 'docs/readme.md');
+    expect(html).toContain('data-mdr-local-md="docs/other.md"');
     expect(html).toContain('data-mdr-fragment="intro"');
   });
 
@@ -85,5 +85,14 @@ describe('source position attributes', () => {
     const out = sanitizeRenderedMarkdown(html);
     expect(out).toContain('data-src-start="12"');
     expect(out).toContain('data-src-end="34"');
+  });
+});
+
+describe('highlighted code', () => {
+  it('keeps the hljs-* classes that code highlighting adds', () => {
+    const out = sanitizeRenderedMarkdown(
+      '<pre><code class="hljs language-ts"><span class="hljs-keyword">const</span> x</code></pre>',
+    );
+    expect(out).toContain('<span class="hljs-keyword">const</span>');
   });
 });

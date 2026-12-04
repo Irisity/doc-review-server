@@ -1,0 +1,454 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { DisplayMenu } from './components/DisplayMenu';
+import { DocumentList } from './components/DocumentList';
+import { DocumentView, type LocalLink, type ScrollTarget } from './components/DocumentView';
+import { RevisionPicker } from './components/RevisionPicker';
+import { TableOfContents, type TocHeading } from './components/TableOfContents';
+import { useActiveHeading } from './hooks/useActiveHeading';
+import { useDisplaySettings } from './hooks/useDisplaySettings';
+import { buildAddress, parseAddress, type PageAddress } from './lib/address';
+import { ApiError, fetchReview, fetchRevision, type Review, type Revision } from './lib/api';
+import { findDocument, readingOrder, splitPath } from './lib/documents';
+import { renderRevisionHtml } from './lib/render-revision';
+
+/**
+ * The answer to the latest request for something the page shows. `key` names
+ * what was asked for, so an answer for anything else counts as still loading.
+ */
+type Loaded<T> = { key: string } & (
+  | { state: 'ready'; value: T }
+  | { state: 'failed'; error: string }
+);
+
+interface Props {
+  /** Replaced in tests, so no request leaves the page. */
+  fetchFn?: typeof fetch;
+}
+
+/** The review page: the document list and outline, the document, and the bars above it. */
+export function App({ fetchFn = fetch }: Props) {
+  const [address, setAddress] = useState<PageAddress | null>(() =>
+    parseAddress(window.location.pathname, window.location.search),
+  );
+  const [loadedReview, setReview] = useState<Loaded<Review> | null>(null);
+  const [loadedRevision, setRevision] = useState<Loaded<Revision> | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [headings, setHeadings] = useState<TocHeading[]>([]);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const display = useDisplaySettings();
+  const activeHeading = useActiveHeading(headings);
+
+  useEffect(() => {
+    // The restored page is not the one a link opened, so it starts at the top
+    // with no notice about the link.
+    const onPopState = () => {
+      setAddress(parseAddress(window.location.pathname, window.location.search));
+      setScrollTarget(null);
+      setNotice(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((next: PageAddress, target: ScrollTarget | null = null) => {
+    window.history.pushState(null, '', buildAddress(next));
+    setAddress(next);
+    setScrollTarget(target);
+    setNotice(null);
+  }, []);
+
+  const reviewId = address?.reviewId;
+  useEffect(() => {
+    if (!reviewId) return;
+    let cancelled = false;
+    fetchReview(reviewId, fetchFn).then(
+      (value) => !cancelled && setReview({ key: reviewId, state: 'ready', value }),
+      (error: unknown) =>
+        !cancelled && setReview({ key: reviewId, state: 'failed', error: reviewError(error) }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [reviewId, fetchFn]);
+
+  const review = loadedReview?.key === reviewId ? loadedReview : null;
+  const documents = useMemo(
+    () => (review?.state === 'ready' ? readingOrder(review.value.documents) : []),
+    [review],
+  );
+  const document = address?.documentId
+    ? documents.find((d) => d.id === address.documentId)
+    : documents[0];
+  const latest = document?.revisions[document.revisions.length - 1]?.number;
+  const number = address?.revision ?? latest;
+  const revisionKey = document && number !== undefined ? `${document.id}:${number}` : undefined;
+
+  useEffect(() => {
+    if (!reviewId || !document || number === undefined || !revisionKey) return;
+    let cancelled = false;
+    fetchRevision(reviewId, document.id, number, fetchFn).then(
+      (value) => !cancelled && setRevision({ key: revisionKey, state: 'ready', value }),
+      (error: unknown) =>
+        !cancelled &&
+        setRevision({
+          key: revisionKey,
+          state: 'failed',
+          error:
+            error instanceof ApiError && error.status === 404
+              ? `This document has no revision ${number}.`
+              : errorMessage(error),
+        }),
+    );
+    return () => {
+      cancelled = true;
+    };
+    // The key names the document and revision; the document object changes with each load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewId, revisionKey, fetchFn]);
+
+  useEffect(() => {
+    if (review?.state === 'ready') window.document.title = `${review.value.title} · doc-review`;
+  }, [review]);
+
+  const revision = loadedRevision?.key === revisionKey ? loadedRevision : null;
+  const shownRevision = revision?.state === 'ready' ? revision.value : null;
+  const html = useMemo(
+    () =>
+      shownRevision && document ? renderRevisionHtml(shownRevision.content, document.path) : '',
+    // A shown revision always belongs to the document in view, because revisionKey
+    // holds the document's id, and a document's path never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shownRevision],
+  );
+
+  const shownDocumentId = document?.id;
+  const openDocument = useCallback(
+    (documentId: string, target: ScrollTarget | null = null) => {
+      const opened = documents.find((d) => d.id === documentId);
+      const newest = opened?.revisions[opened.revisions.length - 1]?.number;
+      // A link inside the shown document keeps the revision in view.
+      const revision = documentId === shownDocumentId && number !== undefined ? number : newest;
+      if (reviewId && revision !== undefined) {
+        navigate({ reviewId, documentId, revision }, target);
+      }
+    },
+    [reviewId, documents, navigate, shownDocumentId, number],
+  );
+
+  // Once the page knows which document and revision it shows, the address
+  // names them, so a reload or a shared link opens the same revision even after
+  // the agent publishes another. This replaces the history entry, so the Back
+  // button skips the incomplete address. The `address` state keeps its missing
+  // parts, because the page derives the same document and revision from them.
+  const addressIsComplete = address?.documentId !== undefined && address.revision !== undefined;
+  const revisionReady = revision?.state === 'ready';
+  useEffect(() => {
+    if (!reviewId || !shownDocumentId || number === undefined) return;
+    if (!revisionReady || addressIsComplete) return;
+    const full: PageAddress = { reviewId, documentId: shownDocumentId, revision: number };
+    window.history.replaceState(null, '', buildAddress(full));
+  }, [reviewId, shownDocumentId, number, revisionReady, addressIsComplete]);
+
+  const onLocalLink = useCallback(
+    (link: LocalLink) => {
+      const linked =
+        link.markdown && document && findDocument(documents, document.repository, link.path);
+      if (linked) {
+        openDocument(linked.id, { fragment: link.fragment, line: link.line });
+      } else {
+        setNotice(`${link.path} isn't part of this review, so it can't open here.`);
+      }
+    },
+    [document, documents, openDocument],
+  );
+
+  if (!address) {
+    return (
+      <PageMessage
+        title="This isn't a review page"
+        detail="Open the link that doc-review publish printed."
+      />
+    );
+  }
+  if (!review) return <PageMessage title="Loading the review…" />;
+  if (review.state === 'failed')
+    return <PageMessage title="The review can't be shown" detail={review.error} />;
+  if (!document) {
+    return (
+      <PageMessage title="The review can't be shown" detail="This review has no such document.">
+        {documents[0] && (
+          <button
+            type="button"
+            className="text-link underline"
+            onClick={() => openDocument(documents[0].id)}
+          >
+            Open the review's first document
+          </button>
+        )}
+      </PageMessage>
+    );
+  }
+
+  const { name, folder } = splitPath(document.path);
+  const position = documents.indexOf(document);
+  const previous = documents[position - 1];
+  const next = documents[position + 1];
+  const reading = number ?? 1;
+  const now = new Date();
+
+  return (
+    <div className="min-h-screen bg-page text-ink text-sm">
+      <header className="sticky top-0 z-10 bg-page border-b border-line">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-2.5 border-b border-line-soft">
+          <button
+            type="button"
+            aria-label={panelOpen ? 'Hide the side panel' : 'Show the side panel'}
+            title={panelOpen ? 'Hide the side panel' : 'Show the side panel'}
+            aria-expanded={panelOpen}
+            onClick={() => setPanelOpen(!panelOpen)}
+            className="-mr-2 flex items-center justify-center w-[34px] h-[34px] rounded-md border border-line-input bg-surface text-ink-2"
+          >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+            </svg>
+          </button>
+          <div className="flex items-center gap-2 font-bold text-[15px]">
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="var(--link)"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+              <path d="M14 3v5h5" />
+              <path d="M9 13h6" />
+              <path d="M9 17h4" />
+            </svg>
+            doc-review
+          </div>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="m-0 font-semibold text-[15px] truncate">{review.value.title}</h1>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                review.value.state === 'open'
+                  ? 'bg-open-bg text-open-ink'
+                  : 'bg-closed-bg text-closed-ink'
+              }`}
+            >
+              {review.value.state === 'open' ? 'Open' : 'Closed'}
+            </span>
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <DisplayMenu settings={display.settings} onChange={display.setSettings} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-5 py-2 bg-page-alt">
+          <RevisionPicker
+            revisions={document.revisions}
+            current={reading}
+            now={now}
+            onPick={(picked) =>
+              navigate({
+                reviewId: address.reviewId,
+                documentId: document.id,
+                revision: picked,
+              })
+            }
+          />
+          {reading !== latest && (
+            <span className="text-muted">
+              You're reading an older revision.{' '}
+              <button
+                type="button"
+                className="text-link font-semibold underline"
+                onClick={() =>
+                  navigate({
+                    reviewId: address.reviewId,
+                    documentId: document.id,
+                    revision: latest,
+                  })
+                }
+              >
+                Go to the latest revision
+              </button>
+            </span>
+          )}
+        </div>
+        {notice && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-2 bg-notice-bg border-t border-notice-line text-notice-ink"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => setNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </header>
+
+      <div className="flex items-start">
+        {panelOpen && (
+          <aside
+            aria-label="Documents and outline"
+            className="sticky top-[110px] flex-none w-[280px] max-h-[calc(100vh-110px)] overflow-y-auto px-3 pt-4 pb-6 flex flex-col gap-4"
+          >
+            <section aria-labelledby="doc-review:documents-heading">
+              <h2
+                id="doc-review:documents-heading"
+                className="px-2 pb-1 text-xs font-semibold text-muted"
+              >
+                Documents
+              </h2>
+              <DocumentList
+                documents={documents}
+                currentId={document.id}
+                onOpen={(id) => openDocument(id)}
+              />
+            </section>
+            <section
+              aria-labelledby="doc-review:outline-heading"
+              className="border-t border-line-soft pt-3.5"
+            >
+              <h2
+                id="doc-review:outline-heading"
+                className="px-2.5 pb-2 text-xs font-semibold text-muted"
+              >
+                Outline
+              </h2>
+              <TableOfContents
+                headings={headings}
+                activeHeadingId={activeHeading}
+                onHeadingClick={(id) =>
+                  window.document.getElementById(id)?.scrollIntoView?.({ block: 'start' })
+                }
+              />
+            </section>
+          </aside>
+        )}
+
+        <main
+          className={`flex-1 min-w-0 px-10 pt-6 pb-16 ${panelOpen ? 'border-l border-line-soft' : ''}`}
+        >
+          <div className="max-w-[760px] mx-auto">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-6 text-[13px] text-muted">
+              <span className="min-w-0 break-all">
+                {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
+                <span className="font-semibold text-ink">{name}</span>
+              </span>
+              <span className="ml-auto flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Previous document"
+                  disabled={!previous}
+                  onClick={() => previous && openDocument(previous.id)}
+                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                >
+                  ‹
+                </button>
+                <span className="px-1">
+                  Document {position + 1} of {documents.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next document"
+                  disabled={!next}
+                  onClick={() => next && openDocument(next.id)}
+                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                >
+                  ›
+                </button>
+              </span>
+            </div>
+            {revision?.state === 'failed' ? (
+              <div
+                role="alert"
+                className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
+              >
+                <p className="m-0">{revision.error}</p>
+                {reading !== latest && (
+                  <button
+                    type="button"
+                    className="mt-2 font-semibold underline"
+                    onClick={() =>
+                      navigate({
+                        reviewId: address.reviewId,
+                        documentId: document.id,
+                        revision: latest,
+                      })
+                    }
+                  >
+                    Go to the latest revision
+                  </button>
+                )}
+              </div>
+            ) : shownRevision ? (
+              <DocumentView
+                html={html}
+                source={shownRevision.content}
+                theme={display.theme}
+                scrollTarget={scrollTarget}
+                onHeadings={setHeadings}
+                onLocalLink={onLocalLink}
+              />
+            ) : (
+              <p className="text-muted">Loading the document…</p>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function PageMessage({
+  title,
+  detail,
+  children,
+}: {
+  title: string;
+  detail?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <main className="min-h-screen bg-page text-ink flex items-start justify-center px-6 py-24">
+      <div className="max-w-lg">
+        <h1 className="text-xl font-semibold m-0">{title}</h1>
+        {detail && <p className="mt-3 text-ink-2">{detail}</p>}
+        {children && <div className="mt-3">{children}</div>}
+      </div>
+    </main>
+  );
+}
+
+function reviewError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return 'No review has this link. The link may be mistyped, or the review was deleted.';
+  }
+  return errorMessage(error);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

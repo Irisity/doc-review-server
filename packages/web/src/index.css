@@ -1,0 +1,265 @@
+@import 'tailwindcss';
+@plugin '@tailwindcss/typography';
+
+/* The `dark` class on <html> switches the page to the dark colours. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Colour names the components use, such as `bg-page` or `text-muted`. */
+@theme inline {
+  --color-page: var(--page);
+  --color-page-alt: var(--page-alt);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-line-input: var(--line-input);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-link: var(--link);
+  --color-primary: var(--primary);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-open-bg: var(--open-bg);
+  --color-open-ink: var(--open-ink);
+  --color-closed-bg: var(--closed-bg);
+  --color-closed-ink: var(--closed-ink);
+  --color-notice-bg: var(--notice-bg);
+  --color-notice-line: var(--notice-line);
+  --color-notice-ink: var(--notice-ink);
+  --color-seg-on-bg: var(--seg-on-bg);
+  --color-seg-on-ink: var(--seg-on-ink);
+  --font-ui: 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --page: #ffffff;
+  --page-alt: #f7f8fa;
+  --surface: #ffffff;
+  --line: #e3e6ea;
+  --line-soft: #eef0f2;
+  --line-input: #d0d5db;
+  --ink: #1f2328;
+  --prose: #1f2328;
+  --ink-2: #3d4752;
+  --muted: #4c5866;
+  --link: #1a5fd0;
+  --primary: #1a5fd0;
+  --accent-soft: #eaf1fd;
+  --accent-line: #c9d7f2;
+  --open-bg: #e7f5ec;
+  --open-ink: #1e6b3a;
+  --closed-bg: #f1f3f5;
+  --closed-ink: #3d4752;
+  --notice-bg: #fff8e6;
+  --notice-line: #f3e2b3;
+  --notice-ink: #4a3500;
+  --seg-on-bg: #1f2328;
+  --seg-on-ink: #ffffff;
+  --code-inline: #f1f3f5;
+  --code-bg: #f6f8fa;
+  --pop-shadow: 0 8px 24px rgb(31 35 40 / 0.16);
+  /* Code colours from GitHub's light theme. */
+  --hl-keyword: #cf222e;
+  --hl-string: #0a3069;
+  --hl-title: #6639ba;
+  --hl-number: #0550ae;
+  --hl-comment: #59636e;
+  --hl-type: #953800;
+  --hl-tag: #116329;
+  --hl-deletion-bg: #ffebe9;
+  --hl-addition-bg: #dafbe1;
+}
+
+.dark {
+  color-scheme: dark;
+  --page: #111418;
+  --page-alt: #171b21;
+  --surface: #1a1f26;
+  --line: #2c333c;
+  --line-soft: #222830;
+  --line-input: #3a434e;
+  --ink: #e8ecf0;
+  --prose: #d9dfe6;
+  --ink-2: #c0c8d1;
+  --muted: #9aa5b1;
+  --link: #7fb2ff;
+  --primary: #2f6fdb;
+  --accent-soft: #1b2b45;
+  --accent-line: #2e4c7c;
+  --open-bg: #133220;
+  --open-ink: #7ee2a0;
+  --closed-bg: #242a33;
+  --closed-ink: #c0c8d1;
+  --notice-bg: #2a2311;
+  --notice-line: #4c3e17;
+  --notice-ink: #f1d88f;
+  --seg-on-bg: #e8ecf0;
+  --seg-on-ink: #111418;
+  --code-inline: #242a33;
+  --code-bg: #151a20;
+  --pop-shadow: 0 12px 32px rgb(0 0 0 / 0.55);
+  /* Code colours from GitHub's dark theme. */
+  --hl-keyword: #ff7b72;
+  --hl-string: #a5d6ff;
+  --hl-title: #d2a8ff;
+  --hl-number: #79c0ff;
+  --hl-comment: #8b949e;
+  --hl-type: #ffa657;
+  --hl-tag: #7ee787;
+  --hl-deletion-bg: #490202;
+  --hl-addition-bg: #04260f;
+}
+
+/* The document's font, which the reader picks in the Display menu. */
+:root {
+  --doc-font: 'Source Serif 4 Variable', Charter, Georgia, serif;
+  --doc-size: 16px;
+  --doc-leading: 1.75;
+}
+:root[data-font='inter'] {
+  --doc-font: 'Inter Variable', system-ui, sans-serif;
+}
+:root[data-font='manrope'] {
+  --doc-font: 'Manrope Variable', -apple-system, 'Segoe UI', sans-serif;
+  --doc-size: 15px;
+  --doc-leading: 1.6;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-ui);
+}
+
+/* The rendered document. */
+.doc-prose {
+  --tw-prose-body: var(--prose);
+  --tw-prose-headings: var(--ink);
+  --tw-prose-lead: var(--ink-2);
+  --tw-prose-links: var(--link);
+  --tw-prose-bold: var(--ink);
+  --tw-prose-counters: var(--muted);
+  --tw-prose-bullets: var(--muted);
+  --tw-prose-hr: var(--line);
+  --tw-prose-quotes: var(--ink-2);
+  --tw-prose-quote-borders: var(--line-input);
+  --tw-prose-captions: var(--muted);
+  --tw-prose-kbd: var(--ink);
+  --tw-prose-code: var(--ink);
+  --tw-prose-pre-code: var(--ink);
+  --tw-prose-pre-bg: var(--code-bg);
+  --tw-prose-th-borders: var(--line-input);
+  --tw-prose-td-borders: var(--line-soft);
+  font-family: var(--doc-font);
+  font-size: var(--doc-size);
+  line-height: var(--doc-leading);
+}
+.doc-prose :where(code) {
+  font-family: var(--font-mono);
+}
+.doc-prose :where(code):not(:where(pre *)) {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--code-inline);
+  font-weight: 400;
+}
+.doc-prose :where(code):not(:where(pre *))::before,
+.doc-prose :where(code):not(:where(pre *))::after {
+  content: none;
+}
+.doc-prose :where(pre) {
+  border: 1px solid var(--line);
+}
+.doc-prose :where(blockquote) {
+  font-style: normal;
+}
+.doc-prose :where(blockquote p:first-of-type)::before,
+.doc-prose :where(blockquote p:last-of-type)::after {
+  content: none;
+}
+.doc-prose :where(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 7rem;
+}
+.doc-prose :where([data-src-start]) {
+  scroll-margin-top: 7rem;
+}
+
+/* Highlighted code. */
+.doc-prose .hljs-keyword,
+.doc-prose .hljs-selector-tag,
+.doc-prose .hljs-built_in,
+.doc-prose .hljs-literal,
+.doc-prose .hljs-meta .hljs-keyword {
+  color: var(--hl-keyword);
+}
+.doc-prose .hljs-string,
+.doc-prose .hljs-regexp,
+.doc-prose .hljs-meta .hljs-string {
+  color: var(--hl-string);
+}
+.doc-prose .hljs-title,
+.doc-prose .hljs-title.function_,
+.doc-prose .hljs-section {
+  color: var(--hl-title);
+}
+.doc-prose .hljs-number,
+.doc-prose .hljs-attr,
+.doc-prose .hljs-attribute,
+.doc-prose .hljs-variable,
+.doc-prose .hljs-property,
+.doc-prose .hljs-symbol {
+  color: var(--hl-number);
+}
+.doc-prose .hljs-comment,
+.doc-prose .hljs-quote,
+.doc-prose .hljs-meta {
+  color: var(--hl-comment);
+}
+.doc-prose .hljs-type,
+.doc-prose .hljs-title.class_,
+.doc-prose .hljs-params {
+  color: var(--hl-type);
+}
+.doc-prose .hljs-name,
+.doc-prose .hljs-selector-id,
+.doc-prose .hljs-selector-class,
+.doc-prose .hljs-tag {
+  color: var(--hl-tag);
+}
+.doc-prose .hljs-deletion {
+  background: var(--hl-deletion-bg);
+}
+.doc-prose .hljs-addition {
+  background: var(--hl-addition-bg);
+}
+
+/* A wide table scrolls inside its own box. */
+.doc-prose .table-scroll__viewport {
+  overflow-x: auto;
+}
+
+/* Mermaid diagrams. */
+.doc-prose .mermaid-block {
+  margin: 1.5em 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  overflow-x: auto;
+}
+.doc-prose .mermaid-block svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.doc-prose .mermaid-error {
+  font-family: var(--font-ui);
+  font-size: 0.875rem;
+  color: var(--notice-ink);
+  background: var(--notice-bg);
+  border-color: var(--notice-line);
+}

@@ -1,4 +1,11 @@
-export type { FormatPlugin, LineRange, RenderedRevision, RenderedText, SourceSpan } from './format';
+export type {
+  FormatPlugin,
+  LineRange,
+  RenderContext,
+  RenderedRevision,
+  RenderedText,
+  SourceSpan,
+} from './format';
 export { normalizeLineEndings } from './line-endings';
 export { sourceLines, sourceSpan } from './source-span';
 export { markdownFormat, renderMarkdownRevision, MARKDOWN_RENDER_OPTIONS } from './markdown/plugin';

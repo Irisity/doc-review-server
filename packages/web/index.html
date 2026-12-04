@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>doc-review</title>
+    <script>
+      // Apply the reader's theme and font before the page draws, so it never
+      // flashes the light theme first. useDisplaySettings keeps them in step.
+      try {
+        var s = JSON.parse(localStorage.getItem('doc-review.display') || 'null') || {};
+        var dark =
+          s.theme === 'dark' ||
+          (s.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.documentElement.classList.add('dark');
+        if (s.font === 'inter' || s.font === 'manrope')
+          document.documentElement.dataset.font = s.font;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <!-- The colon keeps this id apart from heading ids, which never hold one. -->
+    <div id="doc-review:root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

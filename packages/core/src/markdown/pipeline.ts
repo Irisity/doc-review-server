@@ -264,10 +264,8 @@ function markCompactColumns(table: Element) {
 }
 
 /**
- * Wrap every <table> in a horizontal-scroll container so wide tables scroll
- * within their own box instead of being clipped by the sheet's `overflow: clip`
- * (which can't become `auto` without capturing the sticky rail header — see the
- * `.doc-sheet` comment in index.css). Structure:
+ * Wrap every <table> in a horizontal-scroll container, so a wide table scrolls
+ * within its own box and the rest of the document keeps its width. Structure:
  *   div.table-scroll > div.table-scroll__viewport > table
  * The outer div anchors the edge-fade cue; the inner div is the scrollport.
  * Only elements are wrapped, so text nodes are untouched and comment anchoring
@@ -448,7 +446,7 @@ function rehypeRenderHtmlComments(options: {
   };
 }
 
-/** Which ordinary HTML comments the rendered view shows (Settings). */
+/** Which ordinary HTML comments the rendered view shows. */
 export interface HtmlCommentVisibility {
   renderHtmlComments: boolean;
   hiddenCommentPrefixes: readonly string[];
@@ -550,6 +548,10 @@ export interface RenderedMarkdown {
  *
  * The tree's positions index `markdown` as micromark counts it, which leaves
  * out a leading byte-order mark.
+ *
+ * `filePath` is the document's path from its repository's root, such as
+ * `docs/design.md`, and local links resolve against it. Without it, relative
+ * links stay as written.
  */
 export function renderMarkdownTree(
   markdown: string,

@@ -23,21 +23,83 @@ Each entry names the md-redline code first and this repository's copy second.
     can be traced to the source.
   - It adds `renderMarkdownTree`, which returns the final tree with the HTML.
   - Its comments describe doc-review's source mapping where md-redline's
-    described marker anchoring.
+    described marker anchoring. They also drop md-redline's references to its
+    own settings and style sheet.
 - `src/markdown/pipeline.test.ts` is
-  `packages/core/src/markdown/pipeline.test.ts`. The copy drops the tests for
-  comment markers and for `keepLineBreaks`, and reads the comment prefixes
-  from `hidden-comment-prefixes.ts`.
+  `packages/core/src/markdown/pipeline.test.ts`. The copy has these changes:
+  - It drops the tests for comment markers and for `keepLineBreaks`.
+  - It reads the comment prefixes from `hidden-comment-prefixes.ts`.
+  - It rewrites one code comment to describe doc-review's source mapping where
+    md-redline's described comment anchoring.
+  - Its link and image tests give the document's path from the repository's
+    root, and they expect the link rewriter's changes listed below.
 - `src/markdown/rewriteLocalUrls.ts` and its test are
-  `packages/core/src/markdown/rewriteLocalUrls.ts` and its test, unchanged.
+  `packages/core/src/markdown/rewriteLocalUrls.ts` and its test. The copy has
+  these changes:
+  - It takes the document's path from its repository's root, and it gives each
+    link to another file as a path from that root. A link that starts with `/`
+    starts at the root.
+  - It exports the `LocalUrl` type.
+  - It adds `resolveInRepository`, which resolves a link to a path from the
+    root. A link that climbs above the root, and a `file://` link, get
+    `data-mdr-local-other`, so they never open a document in the review.
+  - A query-only link, such as `?tab=2`, counts as a link to the document's own
+    file. A link to the site's root gets `data-mdr-local-other` with the value
+    `/`, so neither leaves the review.
+  - It leaves images as written, and it drops md-redline's asset address.
+  - It drops the conversion of Windows paths, and `posixResolve`, which
+    `resolveInRepository` replaces.
+  - Its tests follow those changes. They drop the tests of `posixResolve` and
+    of document paths that hold backslashes, which the server refuses. They
+    replace the test that left a query-only link and a site-root link as
+    written with tests of the new handling.
 - The tool list in `src/lib/settings.ts` is
-  `packages/core/src/markdown/hidden-comment-prefixes.ts`. The copy keeps only
-  the list of HTML comment prefixes, and every reader gets the same list.
+  `packages/core/src/markdown/hidden-comment-prefixes.ts`. The copy keeps the
+  table of tools, with each tool's id, label and comment prefixes. It drops the
+  rest of the settings. The server and every browser read the same fixed list.
 - `src/lib/visible-text.ts` and its test are
   `packages/web/src/lib/visible-text.ts` and its test, unchanged.
 - `src/lib/sanitize-html.ts` and its test are
   `packages/web/src/lib/sanitize-html.ts` and its test. The test imports the
-  pipeline from `@doc-review/core`.
+  pipeline from `@doc-review/core`. Its local-link test gives the document's
+  path from the repository's root, and it adds a test that the sanitizer keeps
+  the classes code highlighting adds.
+- `src/lib/heading-slugs.ts` and its test are
+  `packages/web/src/lib/heading-slugs.ts` and its test. The copy has these
+  changes:
+  - `slugify` follows GitHub's rules, as github-slugger implements them. It
+    keeps Unicode letters, marks and numbers, connector punctuation such as
+    underscores, hyphens and spaces, and it turns each space into its own
+    hyphen, where md-redline's kept only ASCII word characters and collapsed
+    runs of whitespace.
+  - The doc comment on `slugify` describes those rules.
+  - The test drops the expectations that collapsed whitespace and treated tabs
+    and newlines as spaces. It adds cases for a character between two spaces,
+    for non-ASCII letters, and for a tab or newline inside the text.
+- `src/lib/mermaid-renderer.ts` is `packages/web/src/lib/mermaid-renderer.ts`.
+  The copy has these changes:
+  - It maps only the light and dark themes to Mermaid themes.
+  - It rewrites the comment above the theme map to describe the page's themes.
+  - It turns on `suppressErrorRendering`, so a diagram that can't be drawn
+    leaves no error graphic on the page.
+- `src/hooks/useMermaidRenderer.ts` is
+  `packages/web/src/hooks/useMermaidRenderer.ts`. The copy has these changes:
+  - It turns off one React hooks lint rule for the file, which md-redline's
+    lint configuration allows.
+  - It exports `MERMAID_RENDER_DEBOUNCE_MS`, so a test can wait that long on a
+    fake clock.
+- `src/components/TableOfContents.tsx` is
+  `packages/web/src/components/TableOfContents.tsx`. The copy has these
+  changes:
+  - It defines the `TocHeading` type itself.
+  - It uses doc-review's colors, sizes and indents.
+  - It wraps the list in a `nav` element named "Outline", and it marks the
+    heading in view with `aria-current`.
+  - It gives each heading's button `type="button"`.
+  - It drops md-redline's own scroll container, so the outline scrolls with the
+    side panel that holds it.
+  - Its empty state no longer grows to fill the panel, and it gets padding of
+    its own.
 - `normalizeHostname` and the Host, `Sec-Fetch-Site` and JSON body checks in
   `server/index.ts` are `packages/server/src/checks.ts`. The copy has these
   changes:

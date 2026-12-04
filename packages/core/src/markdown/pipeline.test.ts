@@ -235,22 +235,22 @@ describe('renderMarkdown', () => {
     expect(html).toContain('console.log');
   });
 
-  it('rewrites a relative image src when filePath is provided', () => {
+  it('leaves a relative image src as written when filePath is provided', () => {
     const md = '![diagram](./diagram.png)';
-    const html = renderMarkdown(md, '/abs/dir/file.md');
-    expect(html).toContain(`src="/api/asset?path=${encodeURIComponent('/abs/dir/diagram.png')}"`);
+    const html = renderMarkdown(md, 'abs/dir/file.md');
+    expect(html).toContain('src="./diagram.png"');
   });
 
   it('rewrites a relative .md link to a data attribute when filePath is provided', () => {
     const md = '[other](./other.md)';
-    const html = renderMarkdown(md, '/abs/dir/file.md');
-    expect(html).toContain('data-mdr-local-md="/abs/dir/other.md"');
+    const html = renderMarkdown(md, 'abs/dir/file.md');
+    expect(html).toContain('data-mdr-local-md="abs/dir/other.md"');
     expect(html).toContain('href="#"');
   });
 
   it('preserves data-mdr-fragment through the sanitizer', () => {
     const md = '[other](./other.md#intro)';
-    const html = renderMarkdown(md, '/abs/dir/file.md');
+    const html = renderMarkdown(md, 'abs/dir/file.md');
     expect(html).toContain('data-mdr-fragment="intro"');
   });
 
@@ -262,10 +262,10 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('data-mdr-local-md');
   });
 
-  it('still rewrites absolute paths when filePath is omitted', () => {
+  it('leaves an image that starts at the repository root as written when filePath is omitted', () => {
     const md = '![x](/abs/img.png)';
     const html = renderMarkdown(md);
-    expect(html).toContain(`src="/api/asset?path=${encodeURIComponent('/abs/img.png')}"`);
+    expect(html).toContain('src="/abs/img.png"');
   });
 
   it('preserves data: URI images through the sanitizer', () => {

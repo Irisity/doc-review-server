@@ -26,9 +26,8 @@
  */
 
 /**
- * Hand-rolled POSIX path helpers. The rewriter runs in the browser and must
- * not depend on Node's `path` module. Markdown URLs are POSIX-style by
- * convention; we don't try to interpret Windows backslash paths.
+ * A hand-rolled POSIX dirname. The rewriter runs in the browser and must not
+ * depend on Node's `path` module. Repository paths always use `/`.
  */
 export function posixDirname(p: string): string {
   if (p === '/' || p === '') return '/';
@@ -40,55 +39,9 @@ export function posixDirname(p: string): string {
   return stripped.slice(0, idx);
 }
 
-/**
- * Resolve `target` against `base` using POSIX semantics. If `target` is
- * absolute, it's returned as-is. Otherwise we join with `base`, split into
- * segments, and collapse `.` and `..` (without climbing above root).
- */
-export function posixResolve(base: string, target: string): string {
-  if (target.startsWith('/')) {
-    return collapseSegments(target);
-  }
-  if (base === '') {
-    return collapseSegments(target);
-  }
-  const joined = base.endsWith('/') ? `${base}${target}` : `${base}/${target}`;
-  return collapseSegments(joined);
-}
-
-function collapseSegments(p: string): string {
-  const driveMatch = p.match(/^([a-zA-Z]:)(?:\/|$)/);
-  const uncMatch = p.match(/^\/\/([^/]+)\/([^/]+)(?:\/|$)/);
-  let prefix = '';
-  let rest = p;
-  if (driveMatch) {
-    prefix = `${driveMatch[1]}/`;
-    rest = p.slice(driveMatch[0].length);
-  } else if (uncMatch) {
-    prefix = `//${uncMatch[1]}/${uncMatch[2]}`;
-    rest = p.slice(uncMatch[0].length);
-  } else if (p.startsWith('/')) {
-    prefix = '/';
-    rest = p.slice(1);
-  }
-  const out: string[] = [];
-  for (const segment of rest.split('/')) {
-    if (segment === '' || segment === '.') continue;
-    if (segment === '..') {
-      out.pop();
-      continue;
-    }
-    out.push(segment);
-  }
-  if (prefix === '/') return `/${out.join('/')}`;
-  if (prefix.endsWith('/')) return `${prefix}${out.join('/')}`;
-  if (prefix) return out.length > 0 ? `${prefix}/${out.join('/')}` : prefix;
-  return out.join('/');
-}
-
 export type ClassifiedUrl = { kind: 'external' } | { kind: 'fragment' } | LocalUrl;
 
-type LocalUrl = {
+export type LocalUrl = {
   kind: 'absolute' | 'relative';
   path: string;
   fragment: string | undefined;
@@ -212,20 +165,12 @@ import type { Root, Element } from 'hast';
 import { visit } from 'unist-util-visit';
 
 interface Options {
+  /**
+   * The document's path from its repository's root, such as `docs/design.md`.
+   * Relative links resolve against its folder.
+   */
   filePath?: string;
 }
-
-const IMAGE_EXTS = new Set([
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.svg',
-  '.avif',
-  '.ico',
-  '.bmp',
-]);
 
 export function getExt(p: string): string {
   const idx = p.lastIndexOf('.');
@@ -236,38 +181,43 @@ export function getExt(p: string): string {
   return p.slice(idx).toLowerCase();
 }
 
-function buildAssetUrl(absPath: string): string {
-  return `/api/asset?path=${encodeURIComponent(absPath)}`;
-}
-
-function resolveAgainstBase(classified: LocalUrl, baseDir: string | null): string | null {
-  if (classified.kind === 'absolute') return classified.path;
-  if (baseDir == null) return null;
-  return posixResolve(baseDir, classified.path);
-}
-
-function rewriteImg(node: Element, baseDir: string | null): void {
-  const props = node.properties ?? {};
-  const src = props['src'];
-  if (typeof src !== 'string') return;
-
-  const classified = classifyUrl(src);
-  if (classified.kind !== 'absolute' && classified.kind !== 'relative') return;
-
-  const ext = getExt(classified.path);
-  if (!IMAGE_EXTS.has(ext)) return;
-
-  const abs = resolveAgainstBase(classified, baseDir);
-  if (abs == null) return;
-
-  props['src'] = buildAssetUrl(abs);
-  node.properties = props;
+/**
+ * Resolve a local link to a path from the repository's root, such as
+ * `docs/plan.md`, or return null when it can't be resolved.
+ *
+ * - A link that starts with `/` starts at the repository's root, as on GitHub.
+ * - A relative link resolves against `baseDir`, the linking document's folder
+ *   from the root. Without a `baseDir` it can't be resolved.
+ * - A link that climbs above the root can't be resolved, so it can never open
+ *   a document it doesn't name.
+ */
+export function resolveInRepository(classified: LocalUrl, baseDir: string | null): string | null {
+  let joined: string;
+  if (classified.kind === 'absolute') {
+    joined = classified.path;
+  } else if (baseDir == null) {
+    return null;
+  } else {
+    joined = `${baseDir}/${classified.path}`;
+  }
+  const out: string[] = [];
+  for (const segment of joined.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      if (out.length === 0) return null;
+      out.pop();
+      continue;
+    }
+    out.push(segment);
+  }
+  const trailingSlash = joined.endsWith('/') && out.length > 0 ? '/' : '';
+  return out.join('/') + trailingSlash;
 }
 
 /** The attributes only this rewriter may set; the viewers act on them. */
 const REWRITER_ATTRS = ['dataMdrLocalMd', 'dataMdrFragment', 'dataMdrLine', 'dataMdrLocalOther'];
 
-function rewriteAnchor(node: Element, baseDir: string | null): void {
+function rewriteAnchor(node: Element, baseDir: string | null, fileName: string | null): void {
   const props = node.properties ?? {};
   // Raw HTML in the document can write these too, and sanitize lets them
   // through (they are on its allowlist for this rewriter's sake). Drop them
@@ -278,11 +228,11 @@ function rewriteAnchor(node: Element, baseDir: string | null): void {
   if (typeof rawHref !== 'string') return;
   const href = browserTrimUrl(rawHref);
 
-  const classified = classifyUrl(href);
+  const linked = classifyUrl(href);
 
   // External http(s) and protocol-relative links open in a new tab.
   // mailto:, tel:, data:, etc. are left alone. A new tab makes no sense for them.
-  if (classified.kind === 'external') {
+  if (linked.kind === 'external') {
     if (/^(https?:\/\/|\/\/)/i.test(href)) {
       props['target'] = '_blank';
       props['rel'] = 'noopener noreferrer';
@@ -291,30 +241,35 @@ function rewriteAnchor(node: Element, baseDir: string | null): void {
     return;
   }
 
-  if (classified.kind !== 'absolute' && classified.kind !== 'relative') return;
+  if (linked.kind !== 'absolute' && linked.kind !== 'relative') return;
 
-  // A query-only link (`?tab=2`) or one to the app's own root (`/?file=...`)
-  // names no file. Left as written.
-  if (classified.path === '' || classified.path === '/') return;
+  // A query-only link (`?tab=2`) names the document itself, so it links to the
+  // document's own file name. A link to the site's root (`/`) falls through
+  // and counts as a link to a file the review does not hold.
+  const classified: LocalUrl =
+    linked.kind === 'relative' && linked.path === '' && fileName != null
+      ? { ...linked, path: fileName }
+      : linked;
 
-  // A relative path with no file to resolve it against (the rendered diff's
-  // fragments) is left as written.
-  const abs = resolveAgainstBase(classified, baseDir);
-  if (abs == null) return;
+  // A relative path with no document path to resolve it against is left as
+  // written. A query-only link in a document with no path counts here too.
+  if (classified.kind === 'relative' && baseDir == null) return;
 
   // Otherwise a local link always loses its href: left on, the browser
-  // resolves a filesystem path against the app's own origin, and the server
-  // answers any unknown path with the app, so the click reloads md-redline.
+  // resolves it against the review page's own address and leaves the review.
   props['href'] = '#';
-  if (getExt(classified.path) !== '.md') {
-    // Not something a tab can open (a script, an image, a folder): the
-    // click explains instead.
-    props['dataMdrLocalOther'] = abs;
+
+  // A file:// URL names a file on someone's disk, not a repository path, and
+  // a link above the repository's root names nothing in the repository. The
+  // click explains that the review doesn't hold the file.
+  const inRepository = /^file:/i.test(href) ? null : resolveInRepository(classified, baseDir);
+  if (inRepository == null || getExt(classified.path) !== '.md') {
+    props['dataMdrLocalOther'] = inRepository || classified.path;
     node.properties = props;
     return;
   }
 
-  props['dataMdrLocalMd'] = abs;
+  props['dataMdrLocalMd'] = inRepository;
   if (classified.fragment) {
     props['dataMdrFragment'] = classified.fragment;
   }
@@ -324,22 +279,20 @@ function rewriteAnchor(node: Element, baseDir: string | null): void {
   node.properties = props;
 }
 
+/**
+ * Mark local links for the web client. A link to a markdown file in the same
+ * repository gets the file's path from the repository's root in
+ * `data-mdr-local-md`, and any other local link gets `data-mdr-local-other`.
+ * Both lose their href. Images stay as written.
+ */
 export const rewriteLocalUrls: Plugin<[Options?], Root> = (options) => {
   const filePath = options?.filePath;
-  // Normalize only paths that are unambiguously Windows paths. Backslashes are
-  // legal filename characters on POSIX, so replacing them in every file path
-  // would redirect assets from directories such as `/tmp/team\\docs`.
-  const windowsPath = filePath && (/^[a-zA-Z]:[\\/]/.test(filePath) || /^\\\\/.test(filePath));
-  const normalizedFilePath = windowsPath ? filePath.replace(/\\/g, '/') : filePath;
-  const baseDir = normalizedFilePath ? posixDirname(normalizedFilePath) : null;
+  const baseDir = filePath == null ? null : filePath.includes('/') ? posixDirname(filePath) : '';
+  const fileName = filePath == null ? null : filePath.slice(filePath.lastIndexOf('/') + 1);
 
   return (tree) => {
     visit(tree, 'element', (node: Element) => {
-      if (node.tagName === 'img') {
-        rewriteImg(node, baseDir);
-      } else if (node.tagName === 'a') {
-        rewriteAnchor(node, baseDir);
-      }
+      if (node.tagName === 'a') rewriteAnchor(node, baseDir, fileName);
     });
   };
 };

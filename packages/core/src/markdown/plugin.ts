@@ -1,4 +1,4 @@
-import type { FormatPlugin, RenderedRevision } from '../format';
+import type { FormatPlugin, RenderContext, RenderedRevision } from '../format';
 import { normalizeLineEndings } from '../line-endings';
 import { sourceLines, sourceSpan } from '../source-span';
 import { HIDDEN_COMMENT_PREFIXES } from './hidden-comment-prefixes';
@@ -15,9 +15,13 @@ export const MARKDOWN_RENDER_OPTIONS: Readonly<RenderOptions> = {
   hiddenCommentPrefixes: [...HIDDEN_COMMENT_PREFIXES],
 };
 
-/** Render a whole markdown revision, and trace its rendered text to the source. */
-export function renderMarkdownRevision(source: string): RenderedRevision {
-  const { html, tree } = renderMarkdownTree(source, undefined, MARKDOWN_RENDER_OPTIONS);
+/**
+ * Render a whole markdown revision, and trace its rendered text to the source.
+ * Links resolve against `context.path`. Without a path, relative links stay as
+ * written.
+ */
+export function renderMarkdownRevision(source: string, context?: RenderContext): RenderedRevision {
+  const { html, tree } = renderMarkdownTree(source, context?.path, MARKDOWN_RENDER_OPTIONS);
   return { html, rendered: buildRenderedText(tree, source) };
 }
 
