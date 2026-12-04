@@ -1,4 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { Anchor, AnchorStatus } from '@doc-review/core';
+import type { AnchorRecord } from './anchors';
+import type {
+  Actor,
+  AuthorKind,
+  CommentRecord,
+  CommentStore,
+  LoggedEvent,
+  ThreadState,
+} from './comments';
 import type { User } from './user';
 import type {
   DocumentName,
@@ -13,11 +23,10 @@ import type {
  * The schema version this code writes. A later release that changes the
  * schema adds a migration that runs when the stored `user_version` is lower.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
-// The tables follow the design's data model. Comments, anchors and
-// checkpoints arrive with later phases, but their tables exist from the
-// first schema, so no early store needs a migration to gain them.
+// Schema version 1, which every store starts from, with the tables of the
+// design's data model. MIGRATIONS bring it up to SCHEMA_VERSION.
 const SCHEMA = `
 CREATE TABLE users (
   id TEXT PRIMARY KEY,
@@ -104,6 +113,24 @@ CREATE TABLE events (
 CREATE INDEX events_by_review ON events (review_id, seq);
 `;
 
+/**
+ * The migrations that bring a store from one schema version to the next. The
+ * migration at index `i` turns version `i + 1` into version `i + 2`. A new
+ * store gets `SCHEMA` and then every migration, so both paths end at the
+ * same schema.
+ */
+const MIGRATIONS = [
+  // Version 2 keeps each anchor's source lines, so reading comments renders
+  // no revision. It also indexes the comment lookups and the deleted-comment
+  // events that `wasDeleted` searches.
+  `ALTER TABLE anchors ADD COLUMN line_start INTEGER;
+   ALTER TABLE anchors ADD COLUMN line_end INTEGER;
+   CREATE INDEX comments_by_review ON comments (review_id);
+   CREATE INDEX comments_by_thread ON comments (thread_id);
+   CREATE INDEX events_deleted_comment ON events (json_extract(payload, '$.comment'))
+     WHERE type = 'comment.deleted';`,
+];
+
 export interface RevisionSummary {
   number: number;
   publishedAt: string;
@@ -133,7 +160,7 @@ type Row = Record<string, unknown>;
  * The SQLite store. It is the only code that touches SQLite, so a change to
  * `node:sqlite`'s experimental API changes only this file.
  */
-export class Store implements PublishStore {
+export class Store implements PublishStore, CommentStore {
   private readonly db: DatabaseSync;
 
   /**
@@ -161,10 +188,11 @@ export class Store implements PublishStore {
             `The store at ${path} has schema version ${version}, and this server knows only up to ${SCHEMA_VERSION}. Run a newer doc-review-server.`,
           );
         }
-        if (version === 0) {
-          this.db.exec(SCHEMA);
-          this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        if (version === 0) this.db.exec(SCHEMA);
+        for (let v = Math.max(version, 1); v < SCHEMA_VERSION; v++) {
+          this.db.exec(MIGRATIONS[v - 1]);
         }
+        if (version < SCHEMA_VERSION) this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       });
     } catch (error) {
       this.db.close();
@@ -314,6 +342,227 @@ export class Store implements PublishStore {
     );
   }
 
+  userName(id: string): string | undefined {
+    const row = this.db.prepare('SELECT name FROM users WHERE id = ?').get(id) as Row | undefined;
+    return row?.name as string | undefined;
+  }
+
+  revisionContent(documentId: string, number: number): string | undefined {
+    const row = this.db
+      .prepare('SELECT content FROM revisions WHERE document_id = ? AND number = ?')
+      .get(documentId, number) as Row | undefined;
+    return row?.content as string | undefined;
+  }
+
+  revisionHash(documentId: string, number: number): string | undefined {
+    const row = this.db
+      .prepare('SELECT sha256 FROM revisions WHERE document_id = ? AND number = ?')
+      .get(documentId, number) as Row | undefined;
+    return row?.sha256 as string | undefined;
+  }
+
+  latestRevisionNumber(documentId: string): number | undefined {
+    return this.latestRevision(documentId)?.number;
+  }
+
+  /**
+   * The newest reviews first that `owner` owns and that hold the document
+   * `repository` and `path` name.
+   */
+  reviewsHolding(owner: string, name: DocumentName): ReviewRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.* FROM reviews r JOIN documents d ON d.review_id = r.id
+         WHERE r.owner = ? AND d.repository = ? AND d.path = ?
+         ORDER BY r.created_at DESC, r.rowid DESC`,
+      )
+      .all(owner, name.repository, name.path) as Row[];
+    return rows.map(toReview);
+  }
+
+  getComment(id: string): CommentRecord | undefined {
+    const row = this.db.prepare('SELECT * FROM comments WHERE id = ?').get(id) as Row | undefined;
+    return row && toComment(row);
+  }
+
+  insertComment(comment: CommentRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO comments (id, review_id, document_id, thread_id, author, author_kind, body,
+           sent_to_agent, answers_seq, state, resolved_by, created_at, updated_at)
+         VALUES (:id, :reviewId, :documentId, :threadId, :author, :authorKind, :body,
+           :sentToAgent, :answersSeq, :state, :resolvedBy, :createdAt, :updatedAt)`,
+      )
+      .run({
+        id: comment.id,
+        reviewId: comment.reviewId,
+        documentId: comment.documentId,
+        threadId: comment.threadId,
+        author: comment.author,
+        authorKind: comment.authorKind,
+        body: comment.body,
+        sentToAgent: comment.sentToAgent ? 1 : 0,
+        answersSeq: comment.answersSeq,
+        state: comment.state,
+        resolvedBy: comment.resolvedBy,
+        createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt,
+      });
+  }
+
+  updateCommentBody(id: string, body: string, at: string): void {
+    this.db.prepare('UPDATE comments SET body = ?, updated_at = ? WHERE id = ?').run(body, at, id);
+  }
+
+  /**
+   * Set a root comment's thread state. The resolver's kind lives in the
+   * resolve event, because the agent resolves as the author's user.
+   */
+  setThreadState(id: string, state: ThreadState, by: Actor | null, at: string): void {
+    this.db
+      .prepare('UPDATE comments SET state = ?, resolved_by = ?, updated_at = ? WHERE id = ?')
+      .run(state, by?.user.id ?? null, at, id);
+  }
+
+  deleteComment(id: string): void {
+    this.db.prepare('DELETE FROM comments WHERE id = ?').run(id);
+  }
+
+  hasLaterReply(comment: CommentRecord): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 FROM comments
+         WHERE thread_id = :thread
+           AND rowid > (SELECT rowid FROM comments WHERE id = :id)
+         LIMIT 1`,
+      )
+      .get({ thread: comment.threadId ?? comment.id, id: comment.id });
+    return row !== undefined;
+  }
+
+  /** The review's comments, roots and replies alike, in the order they were written. */
+  listComments(reviewId: string): CommentRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM comments WHERE review_id = ? ORDER BY rowid')
+      .all(reviewId) as Row[];
+    return rows.map(toComment);
+  }
+
+  insertAnchor(documentId: string, record: AnchorRecord): void {
+    const { anchor, lines } = record;
+    this.db
+      .prepare(
+        `INSERT INTO anchors (comment_id, revision_id, quote, prefix, suffix, start_offset,
+           end_offset, source_start, source_end, diagram_index, status, line_start, line_end)
+         VALUES (:commentId,
+           (SELECT id FROM revisions WHERE document_id = :documentId AND number = :revision),
+           :quote, :prefix, :suffix, :start, :end, :sourceStart, :sourceEnd, :diagramIndex,
+           :status, :lineStart, :lineEnd)`,
+      )
+      .run({
+        commentId: record.commentId,
+        documentId,
+        revision: record.revision,
+        quote: anchor.quote,
+        prefix: anchor.prefix,
+        suffix: anchor.suffix,
+        start: anchor.range?.start ?? null,
+        end: anchor.range?.end ?? null,
+        sourceStart: anchor.span?.start ?? null,
+        sourceEnd: anchor.span?.end ?? null,
+        diagramIndex: anchor.diagramIndex,
+        status: anchor.status,
+        lineStart: lines?.start ?? null,
+        lineEnd: lines?.end ?? null,
+      });
+  }
+
+  anchorsOf(commentId: string): AnchorRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.*, r.number FROM anchors a JOIN revisions r ON r.id = a.revision_id
+         WHERE a.comment_id = ? ORDER BY r.number`,
+      )
+      .all(commentId) as Row[];
+    return rows.map(toAnchorRecord);
+  }
+
+  /** The anchors of every root comment in the review, oldest revision first, by comment id. */
+  anchorsOfReview(reviewId: string): Map<string, AnchorRecord[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT a.*, r.number FROM anchors a
+         JOIN revisions r ON r.id = a.revision_id
+         JOIN comments c ON c.id = a.comment_id
+         WHERE c.review_id = ? ORDER BY r.number`,
+      )
+      .all(reviewId) as Row[];
+    const byComment = new Map<string, AnchorRecord[]>();
+    for (const row of rows) {
+      const record = toAnchorRecord(row);
+      const list = byComment.get(record.commentId) ?? [];
+      list.push(record);
+      byComment.set(record.commentId, list);
+    }
+    return byComment;
+  }
+
+  /** The ids of the document's open root comments, in the order they were written. */
+  openRootComments(documentId: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM comments
+         WHERE document_id = ? AND thread_id IS NULL AND state = 'open' ORDER BY rowid`,
+      )
+      .all(documentId) as Row[];
+    return rows.map((row) => row.id as string);
+  }
+
+  /** The sequence number of the latest event about each comment of the review, by comment id. */
+  latestCommentEvents(reviewId: string): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(payload, '$.comment') AS comment, MAX(seq) AS seq FROM events
+         WHERE review_id = ? AND type LIKE 'comment.%' GROUP BY comment`,
+      )
+      .all(reviewId) as Row[];
+    return new Map(rows.map((row) => [row.comment as string, row.seq as number]));
+  }
+
+  /** The kind of whoever resolved each resolved thread of the review, by root comment id. */
+  resolverKinds(reviewId: string): Map<string, AuthorKind> {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(payload, '$.comment') AS comment,
+                json_extract(payload, '$.by.kind') AS kind
+         FROM events WHERE review_id = ? AND type = 'comment.resolved' ORDER BY seq`,
+      )
+      .all(reviewId) as Row[];
+    return new Map(rows.map((row) => [row.comment as string, row.kind as AuthorKind]));
+  }
+
+  getEvent(reviewId: string, seq: number): LoggedEvent | undefined {
+    const row = this.db
+      .prepare('SELECT type, payload FROM events WHERE review_id = ? AND seq = ?')
+      .get(reviewId, seq) as Row | undefined;
+    return (
+      row && {
+        type: row.type as string,
+        payload: JSON.parse(row.payload as string) as Record<string, unknown>,
+      }
+    );
+  }
+
+  wasDeleted(commentId: string): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT 1 FROM events
+         WHERE type = 'comment.deleted' AND json_extract(payload, '$.comment') = ? LIMIT 1`,
+      )
+      .get(commentId);
+    return row !== undefined;
+  }
+
   appendEvent(reviewId: string, type: string, payload: object, at: string): number {
     const result = this.db
       .prepare('INSERT INTO events (review_id, type, payload, created_at) VALUES (?, ?, ?, ?)')
@@ -360,5 +609,48 @@ function toRevisionSummary(row: Row): RevisionSummary {
     number: row.number as number,
     publishedAt: row.published_at as string,
     ...(row.note !== null && { note: row.note as string }),
+  };
+}
+
+function toComment(row: Row): CommentRecord {
+  return {
+    id: row.id as string,
+    reviewId: row.review_id as string,
+    documentId: row.document_id as string,
+    threadId: (row.thread_id as string | null) ?? null,
+    author: row.author as string,
+    authorKind: row.author_kind as AuthorKind,
+    body: row.body as string,
+    sentToAgent: row.sent_to_agent === 1,
+    answersSeq: (row.answers_seq as number | null) ?? null,
+    state: row.state as ThreadState,
+    resolvedBy: (row.resolved_by as string | null) ?? null,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  };
+}
+
+function toAnchorRecord(row: Row): AnchorRecord {
+  const start = row.start_offset as number | null;
+  const end = row.end_offset as number | null;
+  const sourceStart = row.source_start as number | null;
+  const sourceEnd = row.source_end as number | null;
+  const lineStart = row.line_start as number | null;
+  const lineEnd = row.line_end as number | null;
+  const anchor: Anchor = {
+    quote: row.quote as string,
+    prefix: row.prefix as string,
+    suffix: row.suffix as string,
+    range: start === null || end === null ? null : { start, end },
+    span:
+      sourceStart === null || sourceEnd === null ? null : { start: sourceStart, end: sourceEnd },
+    diagramIndex: (row.diagram_index as number | null) ?? null,
+    status: row.status as AnchorStatus,
+  };
+  return {
+    commentId: row.comment_id as string,
+    revision: row.number as number,
+    anchor,
+    lines: lineStart === null || lineEnd === null ? null : { start: lineStart, end: lineEnd },
   };
 }

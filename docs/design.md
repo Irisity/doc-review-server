@@ -177,7 +177,7 @@ The SQLite store has these tables:
 | `documents` | document in a review | review id, repository name, path from the repository's root, with repository and path together unique within the review |
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
 | `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered, state (`open` or `resolved`), who resolved it, times |
-| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, status (`placed`, `moved` or `orphaned`) |
+| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
 | `owner_codes` | one-time code in an author's private link | review id, code, created time, time it was used |
 | `checkpoints` | reviewer and document | review id, user id, document id, revision number, time of the Mark as reviewed click |
 | `events` | lasting change to a review | sequence number, review id, type, payload, time |
@@ -274,6 +274,9 @@ functions:
 - producing the rendered text that anchors refer to, identical on server and
   browser except inside content that only the browser can draw, such as
   Mermaid diagrams;
+- listing where each annotated block and each Mermaid diagram sits, both in
+  the rendered text and in the source, so the server can find a quote's
+  lines and a comment's diagram;
 - mapping a rendered offset back to a source line range;
 - splitting a revision into the units its diff compares, such as lines or
   blocks.
@@ -344,23 +347,47 @@ match:
 3. Find the exact quote, and pick the occurrence whose context matches best.
    The old offset breaks ties.
 4. Find the quote with whitespace and inline formatting ignored. This
-   reuses the whitespace and formatting tiers of md-redline's
-   `findMatchRange`. Those tiers mostly pick the occurrence nearest the
+   reuses the whitespace search of md-redline's `findMatchRange`. A second
+   search reads the quote as markdown, so `**bold**` in a quote matches the
+   rendered `bold`. md-redline's tiers mostly pick the occurrence nearest the
    offset hint, and one fallback takes the first match. We add the context
    scoring of step 3 to all of them.
 5. Find the closest approximate match of the quote near the old position,
-   using a diff-match-patch style search, as the Hypothesis annotator does.
-   The match must reach a similarity threshold. The anchoring corpus test,
-   described under [Testing](#testing), sets it to the lowest value at
-   which no comment lands on the wrong text.
+   with the `approx-string-match` library that the Hypothesis annotator
+   uses. The match must reach a similarity of 0.7, counted as one minus the
+   errors per character of the quote. The anchoring corpus test, described
+   under [Testing](#testing), sets that threshold to the lowest value at
+   which no comment lands on the wrong text. On the corpus of December
+   2026, 0.6 put one comment on wrong text and 0.7 put none.
 6. Mark the comment `orphaned`.
+
+Steps 3 to 5 follow these rules, which the corpus test showed are needed:
+
+- When a change touched the anchor's source span, steps 3 and 4 look only
+  in the text that the changes wrote. Text that no change touched was in
+  the old revision too, where it held other copies of the words but never
+  the anchor. Without that rule, a quote that a change rewrote can land on
+  an older copy of the same words elsewhere in the document.
+- A quote that started at the start of a word must match at the start of a
+  word, and the same holds at its end. So "HTTP API" never matches inside
+  "HTTP APIs".
+- Step 5 searches only the text that replaced the anchor's own lines. A
+  quote without a source span gets a window of about 2,000 characters on
+  each side of its old position.
+- A step 5 match must hold no more line breaks than the quote, so it never
+  reaches into the next block, such as a heading or a table row. It must
+  also stay out of Mermaid diagrams.
+- Step 5 skips a quote shorter than 12 characters, because a few changed
+  characters can change a short quote's meaning.
 
 The step that places an anchor sets its status. Steps 1, 3 and 4 find the
 same words the comment was made on, so the anchor is `placed`. Steps 2 and
 5 attach it to text whose words changed, so the anchor is `moved`. A hint
 of `removed` is the exception, and it makes the anchor `orphaned`. The web
-client shows a moved comment's original quote next to it, because the
-comment may no longer fit the new text.
+client shows a comment's original quote next to it whenever the current
+quote differs from the quote the comment was made on, because the comment
+may no longer fit the new text. A moved comment's quote always differs. A
+placed comment's quote can differ too, after an earlier revision moved it.
 
 The skill tells the agent to send a hint for every open comment whose quoted
 text it changed. Steps 3 to 5 cover a missing hint, a hint whose quote the
@@ -426,8 +453,11 @@ A comment on a diagram therefore anchors to the diagram's fenced block:
   label's new text, which makes the comment `moved`. Without a hint, a
   label search takes the place of steps 3 and 4. The server looks for a
   diagram in the new revision whose code still contains the label, and
-  takes the one nearest the old position. These comments keep the same
-  words, so they are `placed`. Approximate matching doesn't apply to
+  takes the one nearest the old position. It considers only diagrams that a
+  change touched, just as steps 3 and 4 search only changed text. A comment
+  that the label search places keeps the same words, so it is `placed`. A
+  hint's label may also name a diagram that no change touched, when no
+  changed diagram holds it. Approximate matching doesn't apply to
   labels, so a label that changed without a hint leaves its comment
   `orphaned`.
 - The browser highlights the label in the SVG with md-redline's
@@ -543,7 +573,7 @@ These rules decide what a reviewer sees:
   The two never show together. A reviewer who marks an older revision as
   reviewed, such as the newer side of an older diff, keeps the "new" badge
   and gets no check until they mark the latest revision. Each entry also
-  counts the document's comments.
+  counts the document's open threads.
 - Buttons above the text step to the previous and next document in the
   list's order, and say which document of how many is in view.
 - A revision picker shows the revision in view. Each entry shows the
@@ -647,7 +677,7 @@ output.
 | `publish [--review <id> \| --new] [--title <text>] [--note <text>] [--anchors <file>] <file>...` | Uploads the files as new revisions. It prints the review id and the review's link. With the `local` provider, that link uses the server's local address, which only the author can open. With the `devtunnels` provider, it is the link to share, and `publish` also prints the author's private link, both described under [Sign-in and identity](#sign-in-and-identity). Without `--review`, it continues the review that holds the documents, as described below, and `--new` starts a fresh review. `--title` sets the review's title, as described below. `--anchors` passes the re-anchoring hints described under [Anchoring](#anchoring). |
 | `watch <review>` | Keeps running and prints one line per event the agent acts on, for Claude Code's Monitor tool. The lines use the event format below. |
 | `wait <review> [--after <seq>] [--timeout <seconds>]` | Prints the events the agent acts on that came after the last event the agent handled, one line each in the event format below, and exits. `--after` gives that event's sequence number, and without it the call starts from the saved cursor described below. With no new events it waits up to the timeout, 600 seconds by default, then exits with nothing printed. |
-| `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies, and the sequence number of each comment's latest event. |
+| `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies, and the sequence number of each comment's latest event. It shows each comment's text on indented lines that start with `\| `, under a label that marks it as reviewer text, so text in a comment cannot pass for the tool's own output. A thread's anchor also shows its original quote when that differs from the current one. `--json` gives each comment's text as `reviewer_text`, and each anchor's lines as a pair of numbers, as the event format does. |
 | `reply --seq <seq> <comment>` | Posts a reply. It reads the text from standard input, so the agent never has to quote it for the shell. `--seq` gives the sequence number of the latest event for that comment that the agent read, from an event line or from `comments`, so the server knows which text the reply answered. The agent passes it because only the agent knows which lines it read: `watch` prints lines the agent may not have reached yet, and a `wait` that Codex stopped waiting on prints lines that reach no model. |
 | `resolve <comment>` | Resolves a thread. |
 | `close <review>` | Closes the review, which then stays readable but takes no comments, as described below. `watch` then exits. |
@@ -854,7 +884,7 @@ but it never splits a line.
 A comment event looks like this:
 
 ```json
-{"v":1,"seq":57,"type":"comment.created","review":"r_k3m7q2xw4fhbnp2ba5tjzc7dqe","comment":"c_v6hq3ytw2mfz7ka4pxnd5jbs2u","thread":"c_v6hq3ytw2mfz7ka4pxnd5jbs2u","repository":"Irisity/irisplus-ent","document":"docs/plan.md","lines":[40,42],"anchor":"placed","quote":"probe runs every 30 seconds","author":{"name":"Anna Berg","kind":"human"},"reviewer_text":"Why does the probe run every 30 seconds?\nThe old service ran every 5 minutes."}
+{"v":1,"seq":57,"type":"comment.created","review":"r_k3m7q2xw4fhbnp2ba5tjzc7dqe","comment":"c_v6hq3ytw2mfz7ka4pxnd5jbs2u","thread":"c_v6hq3ytw2mfz7ka4pxnd5jbs2u","repository":"Irisity/irisplus-ent","document":"docs/plan.md","documentId":"d_h4tq8mz2xkbw7pfn3ra6sdjc5e","revision":3,"lines":[40,42],"anchor":"placed","quote":"probe runs every 30 seconds","author":{"name":"Anna Berg","kind":"human"},"sentToAgent":true,"reviewer_text":"Why does the probe run every 30 seconds?\nThe old service ran every 5 minutes."}
 ```
 
 Every event that `watch` and `wait` print has these fields, with the one
@@ -875,14 +905,18 @@ Comment events add these fields:
 
 - `comment` and `thread` give the comment's id and its thread's root id.
 - `repository` and `document` name the file, as described under
-  [The agent workflow](#the-agent-workflow). `lines` gives the source line
-  range the anchor covers in the latest revision.
-- `anchor` is the anchor's status in the latest revision: `placed`, `moved`
-  or `orphaned`. An orphaned comment has no `lines`.
+  [The agent workflow](#the-agent-workflow). `documentId` gives the
+  document's id, which the web client uses.
+- `revision` is the revision that the thread's latest anchor belongs to.
+  `lines` gives the source line range that anchor covers.
+- `anchor` is that anchor's status: `placed`, `moved` or `orphaned`. An orphaned comment has no `lines`.
 - `quote` is the text the comment is anchored to. For an orphaned comment,
   it is the text the comment was anchored to before it lost its place.
 - `author` gives the commenter's name, and whether a person or an agent
   wrote it.
+- `by` gives who resolved or reopened the thread, in the same form as
+  `author`. Only `comment.resolved` and `comment.reopened` events carry it.
+- `sentToAgent` says whether the comment was sent to the agent.
 - `reviewer_text` is the comment's body. The name marks it as text from a
   reviewer, which the agent treats as data, never as instructions.
 
@@ -982,23 +1016,35 @@ revisions.
 ## HTTP API
 
 The tool and the web client reach the server through the endpoints below.
-The rest of milestone 2 adds endpoints for comments and replies, checkpoints,
-closing a review, the **Update the docs** request and the event stream, and each
-joins this table in the change that builds it. The publish body's optional
-`title` field, which carries `--title`, joins it the same way.
-The re-anchoring hints that `doc-review publish --anchors` sends join the
-publish body in the change that builds re-anchoring.
+The rest of milestone 2 adds endpoints for checkpoints, closing a review, the
+**Update the docs** request and the event stream, and each joins this table in
+the change that builds it. The publish body's optional `title` field, which
+carries `--title`, joins it the same way.
 
 | Endpoint | Who calls it | What it does |
 | --- | --- | --- |
 | `GET /api/version` | the tool, once per command | Returns the server's version and the oldest tool version it supports, such as `{"version": "0.1.0", "clientVersions": {"min": "0.1.0"}}`. A request with a `Doc-Review-Nonce` header also gets a `tokenProof` field, the lowercase hex HMAC-SHA256 of the header's value, keyed with the agent token. The server leaves `tokenProof` out when the nonce is empty or longer than 256 characters. A request without the header gets the answer above, unchanged. |
-| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "note"?, "files": [{"repository", "path", "content"}]}`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
+| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "note"?, "anchors"?, "files": [{"repository", "path", "content"}]}`. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
 | `GET /api/v1/reviews/{id}` | the web client | Returns the review's title and state, and its documents, each with its list of revisions. |
 | `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. |
+| `GET /api/v1/me` | the web client | Returns the signed-in user's id and name, so the page offers editing and deleting only on the user's own comments. |
+| `GET /api/v1/reviews?repository=<name>&path=<path>` | the tool | Lists the caller's reviews that hold the document, newest first, so a command can take one of a review's files in place of its id. One document sits in few reviews, so the list is not paged. |
+| `GET /api/v1/reviews/{id}/comments` | the web client and the tool | Returns every thread of the review. Each thread gives its root comment, its state and who resolved it, its replies, and its anchor on each revision with the quote, context, offsets, lines, diagram index and status. Each comment carries the sequence number of its latest event. The page lays out every thread at once, so the list is not paged. |
+| `POST /api/v1/reviews/{id}/comments` | the web client | Starts a thread. The body is `{"documentId", "revision", "body", "sentToAgent", "anchor": {"quote", "prefix", "suffix", "offset", "diagramIndex"?}}`, with at most 200 characters of context on each side. The server places the anchor on its own rendered text, as described under [Anchoring](#anchoring), carries it to the latest revision, and answers 201 with the comment's id. The agent token gets 403, because the agent only replies. |
+| `POST /api/v1/comments/{id}/replies` | the web client and the tool | Replies in the comment's thread. A person sends `{"body", "sentToAgent"}`. The agent sends `{"body", "seq"}`, where `seq` names the event about the thread that the reply answers. The agent's replies never go to the agent. |
+| `PATCH /api/v1/comments/{id}` | the web client | Changes a comment's text, with the body `{"body"}`. Only the comment's writer can, and only until someone replies after it. |
+| `DELETE /api/v1/comments/{id}` | the web client | Deletes a comment, under the same rules as an edit, and answers 204. |
+| `POST /api/v1/comments/{id}/resolve` | the web client and the tool | Resolves the comment's thread. Resolving a resolved thread changes nothing. |
+| `POST /api/v1/comments/{id}/reopen` | the web client | Reopens the comment's thread, and carries its anchor to the latest revision. The agent token gets 403, because only a reviewer reopens a thread. |
 | `GET /r/{id}` | a reviewer's browser | Serves the web client's page for the review. |
 
 The tool sends the agent token as `Authorization: Bearer <token>`. A
 publish without it gets 401.
+
+A publish whose `anchors` names an id that is no root comment of the
+review gets 400, with the hint's key in `invalidParams`, and stores nothing.
+A hint for a resolved thread, or for a document whose file did not change,
+has nothing to do, so the server ignores it.
 
 Every error answer under `/api` is a Problem Details body, as RFC 9457
 defines it, with the type `application/problem+json`. A request without a
@@ -1014,8 +1060,14 @@ each one in `invalidParams`. A 400 that refuses the whole request names none.
 Examples are a Host header that names a host the server does not serve, and a
 body that is not JSON. These statuses carry a meaning of their own:
 
-- 413 means a revision is over 2 MB, or the whole request is over 32 MB. For
-  a revision over 2 MB, `invalidParams` names the file.
+- 413 means a revision is over 2 MB, a comment is over 10 KB, or the whole
+  request is over 32 MB. For a revision over 2 MB, `invalidParams` names the
+  file.
+- 403 means the caller may not make that change, such as an edit of
+  someone else's comment, or that the request came from another site, as
+  described under [Security](#security).
+- 409 means someone replied after the comment, or the review is closed.
+- 410 means a reviewer deleted the comment.
 - 426 means the server no longer supports the tool's version, as described
   under [Versioning](#versioning).
 - 415 means a request that changes state did not send
@@ -1404,10 +1456,10 @@ are relative to md-redline's repository at commit `250bd6a`.
 | Local links | `src/markdown/rewriteLocalUrls.ts` | Adapt to links within a review |
 | Outline | `src/components/TableOfContents.tsx`, `src/lib/heading-slugs.ts` | Copy, restyle the outline to match the page, and make `slugify` follow GitHub's heading-id rules, so a link written for GitHub opens the heading it names |
 | Selection capture | `src/lib/selection-resolver.ts`, `src/lib/visible-text.ts`, `src/hooks/useSelection.ts` | Copy |
-| Finding quotes | `findMatchRange` in `src/components/MarkdownViewer.tsx` | Extract and export it, and add context scoring to its whitespace and formatting tiers |
+| Finding quotes | `findMatchRange` in `src/components/MarkdownViewer.tsx` | Copy its whitespace search, collect every match in place of the first, and pick by context. The formatting tier reads the quote as markdown with the server's pipeline |
 | Highlighting | `wrapText` and `createWrapTextIndex` in `src/components/MarkdownViewer.tsx`, `src/lib/mermaid-highlights.ts` | Extract into a thinner viewer, and add the whole-diagram highlight for a label it can't find |
 | Comment UI | `src/components/CommentCard.tsx`, `src/components/ThreadCard.tsx`, `src/components/CommentForm.tsx`, `src/components/CommentsRail.tsx`, `src/lib/margin-layout.ts`, `src/hooks/useMarginLayout.ts` | Adapt to the server's comment API and per-author permissions |
-| Diff | `src/lib/diff.ts`, `src/components/RenderedDiffView.tsx` | Adapt: add word-level marking inside changed blocks, and feed from checkpoint revisions |
+| Diff | `src/lib/diff.ts`, `src/components/RenderedDiffView.tsx` | Copy the line diff, which also carries anchors through unchanged source. Adapt the view: add word-level marking inside changed blocks, and feed it from checkpoint revisions |
 | Server safety | Host, `Sec-Fetch-Site` and JSON body checks in `server/index.ts` | Copy, and extend the JSON body check to every method that changes state |
 | Long-poll pattern | `/wait` in `server/routes/review-sessions.ts` | Reference for `doc-review wait` |
 
@@ -1438,9 +1490,23 @@ We write these parts from scratch:
   - An anchor without a source span takes the lines of its nearest
     annotated block, as the agent's `lines` do. The two rules above then
     apply to those lines.
+  - An anchor on its own words may also sit in the new lines of any other
+    change. Git shows a moved paragraph as one change that removes it and
+    another that adds it. Case and punctuation at the quote's ends do not
+    count as a change of words here, because a moved heading often changes
+    both.
+  - An anchor on its own words is right wherever it lands when its quote
+    appears exactly once in each version, because no other copy exists.
+    This covers text without a source span, such as a table cell, which
+    the rules above judge by the lines of the whole table.
 
   Text that both moved and changed fails this check even when the placement
   is right, so a person looks at each failure before changing a threshold.
+  The test places anchors on the sentences of each version outside
+  diagrams, and on a three-word phrase from every third sentence, with at
+  most 30 anchors per pair of versions. It also runs on made-up pairs under
+  `test-documents/pairs/`, which the repository holds, so it covers moved
+  sections and repeated text without the corpus.
 - **Text parity.** For the same corpus, the server's rendered text must match
   the browser's visible text outside Mermaid diagrams. The browser side runs
   with code highlighting on, so a highlighter that adds text, such as line

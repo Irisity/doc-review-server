@@ -59,9 +59,10 @@ checkpoint, anchor and source span. This plan adds one term:
 ## What exists today
 
 - **This repository** holds [the design](../../docs/design.md), this plan, an `AGENTS.md`, the
-  `rnd-workflow` submodule and the code of phases 1 and 2. Phase 1 set up the four npm workspaces
+  `rnd-workflow` submodule and the code of phases 1 to 3. Phase 1 set up the four npm workspaces
   with linting, formatting and Vitest, and it filled `packages/core`. Phase 2 filled
-  `packages/server`, `packages/cli` and `packages/web`, as [Phases](#phases) describes. The
+  `packages/server`, `packages/cli` and `packages/web`. Phase 3 added comments and anchoring to all
+  four, and the end-to-end tests in `e2e/`. [Phases](#phases) describes each phase. The
   repository has no remote.
 - **md-redline** at commit `250bd6a` holds most of the code the design reuses. Its stack is React
   19, Vite 8, Hono 4, Tailwind 4, unified with remark and rehype, Mermaid 11 and DOMPurify, tested
@@ -313,7 +314,7 @@ that means:
   body check on every method that changes state;
 - the server rejects a revision over 2 MB and a comment over 10 KB;
 - rehype-sanitize and DOMPurify keep matching allowlists, and Mermaid runs in strict mode;
-- neither sanitizer lets a document write its own `data-comment-ids`, so a document can't fake a
+- neither sanitizer lets a document write its own `data-comment-ids`, so a document cannot fake a
   comment highlight;
 - `watch` and `wait` print comment bodies only in the `reviewer_text` field, and `comments` labels
   every body as reviewer text, including comments that weren't sent to the agent.
@@ -390,19 +391,26 @@ can't swap.
    written, where md-redline's points them at a route that reads files. The server never reads the
    author's repository, and local images wait for a later milestone. At the end of phase 2, the
    author can publish a document and read any revision in the browser.
-3. **Comments and anchoring.** Phase 3 adds selection capture and the anchor the server stores, with
-   its own offset and source span. It adds comments with their size limit, replies, the **Send to
-   agent** checkbox, editing and deleting until someone replies, resolving and reopening. The
-   browser highlights each comment's text. Comments on a Mermaid diagram's labels arrive here too,
-   with md-redline's label highlighting and the whole-diagram highlight that the design's
+3. **Comments and anchoring.** Phase 3 is done. It added selection capture, and the anchor the
+   server stores with its own offset and source span. Comments got their 10 KB limit, replies, the
+   **Send to agent** checkbox, editing and deleting until someone replies, resolving and reopening.
+   The browser highlights each comment's text, and it lists a comment whose text is gone under the
+   document. Comments on a Mermaid diagram's labels arrived too, with md-redline's label
+   highlighting and the whole-diagram highlight that the design's
    [Comments on diagrams](../../docs/design.md#comments-on-diagrams) describes. Both sanitizers
-   reject a `data-comment-ids` attribute
-   that a document writes itself, so a document can't fake a highlight. Re-anchoring runs on every
-   publish, with hints from `--anchors`, the diagram rules and the orphan retry. The tool gets
-   `comments`, `reply` and `resolve`. `comments` accepts one of the review's files in place of the
-   review's id, as `publish` finds reviews. The anchoring corpus test arrives here. At the end,
-   comments follow their text through new revisions, and the agent can answer them by hand with the
-   tool.
+   strip a `data-comment-ids` attribute that a document writes itself, so a document cannot fake a
+   highlight. Re-anchoring runs on every publish, with hints from `--anchors`, the diagram rules and
+   the orphan retry. The tool got `comments`, `reply` and `resolve`, and `comments` accepts one of
+   the review's files in place of the review's id.
+
+   The anchoring corpus test set the approximate-match threshold to 0.7. On the corpus of December
+   2026 it re-anchored 18,943 comments on 686 pairs of versions, and put none on wrong text. It
+   showed that steps 3 to 5 need the extra rules that the design's
+   [Anchoring](../../docs/design.md#anchoring) section lists, such as searching only changed text
+   when a change touched the comment's own lines. The end-to-end tests run with
+   `npm run test:e2e`, which builds first, and they stay out of `npm test`. At the end of phase 3,
+   comments follow their text through new revisions, and the agent can answer them by hand with
+   the tool.
 4. **The agent loop.** Phase 4 adds the event stream with `Last-Event-ID` and keepalives, agent
    status, `watch` and `wait` with their cursor, `--after` and the replay of outstanding work, and
    `close`. `watch`, `wait` and `close` also accept a file in place of the review id. `publish` gets

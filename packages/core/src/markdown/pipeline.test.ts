@@ -131,6 +131,14 @@ describe('renderMarkdown', () => {
     expect(html).toContain('class="highlight"');
   });
 
+  it('strips a data-comment-ids attribute that the document writes itself', () => {
+    const html = renderMarkdown(
+      '<mark data-comment-ids="c_1">faked</mark> <span data-comment-ids="c_2">x</span>',
+    );
+    expect(html).toContain('faked</mark>');
+    expect(html).not.toContain('data-comment-ids');
+  });
+
   it('strips <script> tags', () => {
     const md = 'Hello <script>alert("xss")</script> world';
     const html = renderMarkdown(md);

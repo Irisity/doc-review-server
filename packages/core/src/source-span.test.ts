@@ -7,6 +7,8 @@ const rendered: RenderedText = {
   text: 'ab\ncd',
   sourceStart: Int32Array.from([0, 1, -1, 4, 5]),
   sourceEnd: Int32Array.from([1, 2, -1, 5, 6]),
+  blocks: [],
+  diagrams: [],
 };
 
 describe('sourceSpan', () => {

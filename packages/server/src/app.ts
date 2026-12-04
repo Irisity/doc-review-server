@@ -14,7 +14,17 @@ import {
 } from '@doc-review/core';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import type { AnchorHint, Selection } from '@doc-review/core';
+import { Anchoring, type AnchorRecord } from './anchors';
 import { fetchSiteCheck, hostCheck, jsonBodyCheck } from './checks';
+import {
+  CommentError,
+  Comments,
+  type Actor,
+  type CommentRecord,
+  type NewReply,
+  type NewRootComment,
+} from './comments';
 import { randomId } from './ids';
 import { problem, type InvalidParam } from './problem';
 import type { SignInProvider } from './provider';
@@ -136,8 +146,44 @@ export function createApp(options: AppOptions): Hono {
     return agent(c) ?? provider.identify(c.req.raw);
   }
 
+  /** Who sends the request, or null when neither the token nor the provider names anyone. */
+  function actor(c: Context): Actor | null {
+    const asAgent = agent(c);
+    if (asAgent) return { user: asAgent, kind: 'agent' };
+    const user = provider.identify(c.req.raw);
+    return user && { user, kind: 'human' };
+  }
+
   function reviewUrl(reviewId: string): string {
     return `${options.baseUrl}/r/${reviewId}`;
+  }
+
+  const now = options.now ?? (() => new Date());
+  const anchoring = new Anchoring(store, markdownFormat);
+  const comments = new Comments({ store, anchoring, now, newId: () => randomId('c') });
+
+  /** Read a JSON body, or answer 400 when it isn't JSON. */
+  async function jsonBody(c: Context): Promise<{ body: unknown } | { error: Response }> {
+    try {
+      return { body: await c.req.json() };
+    } catch {
+      return { error: problem(c, 400, 'Invalid JSON', 'The request body is not valid JSON.') };
+    }
+  }
+
+  /** Run a comment change, and turn a refusal into its status. */
+  async function commentChange(
+    c: Context,
+    change: (who: Actor) => Response | Promise<Response>,
+  ): Promise<Response> {
+    const who = actor(c);
+    if (!who) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    try {
+      return await change(who);
+    } catch (error) {
+      if (!(error instanceof CommentError)) throw error;
+      return commentProblem(c, error);
+    }
   }
 
   app.post('/api/v1/publish', async (c) => {
@@ -167,9 +213,10 @@ export function createApp(options: AppOptions): Hono {
         {
           store,
           format: markdownFormat,
-          now: options.now ?? (() => new Date()),
+          now,
           newId: randomId,
           sha256: (text) => createHash('sha256').update(text).digest('hex'),
+          anchoring,
         },
         user,
         parsed.request,
@@ -196,6 +243,11 @@ export function createApp(options: AppOptions): Hono {
       if (error.kind === 'review-not-found') {
         return problem(c, 400, 'Invalid request', error.message, [
           { name: 'review', reason: 'Names no review of yours.' },
+        ]);
+      }
+      if (error.kind === 'unknown-comment') {
+        return problem(c, 400, 'Invalid request', error.message, [
+          { name: `anchors.${error.commentId}`, reason: 'Names no thread of the review.' },
         ]);
       }
       return problem(c, 413, 'Revision too large', error.message, [
@@ -238,6 +290,175 @@ export function createApp(options: AppOptions): Hono {
     return c.json(revision);
   });
 
+  app.get('/api/v1/me', (c) => {
+    const user = reader(c);
+    if (!user) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    return c.json({ id: user.id, name: user.name });
+  });
+
+  // Lists the caller's reviews that hold a document, newest first, so the
+  // tool can take one of a review's files in place of its id. One document
+  // sits in few reviews, so the list isn't paged.
+  app.get('/api/v1/reviews', (c) => {
+    const user = reader(c);
+    if (!user) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    const repository = c.req.query('repository');
+    const path = c.req.query('path');
+    const invalid: InvalidParam[] = [];
+    if (repository === undefined || repository.trim() === '') {
+      invalid.push({ name: 'repository', reason: 'Must be a repository name.' });
+    }
+    if (path === undefined || path.trim() === '') {
+      invalid.push({ name: 'path', reason: 'Must be a path from the repository root.' });
+    }
+    if (invalid.length > 0) {
+      return problem(c, 400, 'Invalid request', 'The request has invalid parameters.', invalid);
+    }
+    const reviews = store.reviewsHolding(user.id, { repository: repository!, path: path! });
+    return c.json({
+      reviews: reviews.map((review) => ({
+        id: review.id,
+        title: review.title,
+        state: review.state,
+        createdAt: review.createdAt,
+        url: reviewUrl(review.id),
+      })),
+    });
+  });
+
+  // Every thread of the review with its anchors and replies. The page lays
+  // out every thread at once, so the list isn't paged.
+  app.get('/api/v1/reviews/:id/comments', (c) => {
+    if (!reader(c)) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    const review = store.getReview(c.req.param('id'));
+    if (!review) return reviewNotFound(c);
+    const all = store.listComments(review.id);
+    const anchors = store.anchorsOfReview(review.id);
+    const latestSeqs = store.latestCommentEvents(review.id);
+    const resolverKinds = store.resolverKinds(review.id);
+    const names = new Map<string, string>();
+    const name = (id: string) => {
+      if (!names.has(id)) names.set(id, store.userName(id) ?? id);
+      return names.get(id)!;
+    };
+    const view = (comment: CommentRecord) => ({
+      id: comment.id,
+      author: { id: comment.author, name: name(comment.author), kind: comment.authorKind },
+      body: comment.body,
+      sentToAgent: comment.sentToAgent,
+      ...(comment.answersSeq !== null && { answersSeq: comment.answersSeq }),
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+      ...(latestSeqs.has(comment.id) && { latestSeq: latestSeqs.get(comment.id) }),
+    });
+    const replies = new Map<string, CommentRecord[]>();
+    for (const comment of all) {
+      if (comment.threadId === null) continue;
+      replies.set(comment.threadId, [...(replies.get(comment.threadId) ?? []), comment]);
+    }
+    return c.json({
+      threads: all
+        .filter((comment) => comment.threadId === null)
+        .map((root) => ({
+          ...view(root),
+          documentId: root.documentId,
+          state: root.state,
+          ...(root.resolvedBy !== null && {
+            resolvedBy: {
+              id: root.resolvedBy,
+              name: name(root.resolvedBy),
+              kind: resolverKinds.get(root.id) ?? 'human',
+            },
+          }),
+          anchors: (anchors.get(root.id) ?? []).map(anchorView),
+          replies: (replies.get(root.id) ?? []).map(view),
+        })),
+    });
+  });
+
+  app.post('/api/v1/reviews/:id/comments', (c) =>
+    commentChange(c, async (who) => {
+      const parsed = await jsonBody(c);
+      if ('error' in parsed) return parsed.error;
+      const request = parseRootComment(parsed.body);
+      if ('invalid' in request) {
+        return problem(
+          c,
+          400,
+          'Invalid request',
+          'The request has invalid parameters.',
+          request.invalid,
+        );
+      }
+      const comment = comments.createRoot(who, c.req.param('id'), request.comment);
+      return c.json({ id: comment.id }, 201);
+    }),
+  );
+
+  app.post('/api/v1/comments/:id/replies', (c) =>
+    commentChange(c, async (who) => {
+      const parsed = await jsonBody(c);
+      if ('error' in parsed) return parsed.error;
+      const request = parseReply(parsed.body, who.kind);
+      if ('invalid' in request) {
+        return problem(
+          c,
+          400,
+          'Invalid request',
+          'The request has invalid parameters.',
+          request.invalid,
+        );
+      }
+      const reply = comments.reply(who, c.req.param('id'), request.reply);
+      return c.json({ id: reply.id, thread: reply.threadId }, 201);
+    }),
+  );
+
+  app.patch('/api/v1/comments/:id', (c) =>
+    commentChange(c, async (who) => {
+      const parsed = await jsonBody(c);
+      if ('error' in parsed) return parsed.error;
+      const { body } = parsed;
+      if (!isObject(body)) {
+        return problem(c, 400, 'Invalid request', 'The request has invalid parameters.', [
+          { name: 'body', reason: 'The request body must be a JSON object.' },
+        ]);
+      }
+      const unknown = Object.keys(body).filter((key) => key !== 'body');
+      if (typeof body.body !== 'string' || unknown.length > 0) {
+        return problem(c, 400, 'Invalid request', 'The request has invalid parameters.', [
+          ...(typeof body.body !== 'string'
+            ? [{ name: 'body', reason: "Must be the comment's new text." }]
+            : []),
+          ...unknown.map((key) => ({ name: key, reason: 'Cannot be changed.' })),
+        ]);
+      }
+      const comment = comments.edit(who, c.req.param('id'), body.body);
+      return c.json({ id: comment.id, body: comment.body, updatedAt: comment.updatedAt });
+    }),
+  );
+
+  app.delete('/api/v1/comments/:id', (c) =>
+    commentChange(c, (who) => {
+      comments.delete(who, c.req.param('id'));
+      return c.body(null, 204);
+    }),
+  );
+
+  app.post('/api/v1/comments/:id/resolve', (c) =>
+    commentChange(c, (who) => {
+      const root = comments.resolve(who, c.req.param('id'));
+      return c.json({ thread: root.id, state: root.state });
+    }),
+  );
+
+  app.post('/api/v1/comments/:id/reopen', (c) =>
+    commentChange(c, (who) => {
+      const root = comments.reopen(who, c.req.param('id'));
+      return c.json({ thread: root.id, state: root.state });
+    }),
+  );
+
   app.all('/api/*', (c) => problem(c, 404, 'Not found', 'No such endpoint exists.'));
 
   const webRoot = options.webRoot;
@@ -257,6 +478,179 @@ function reviewNotFound(c: Context): Response {
   return problem(c, 404, 'Not found', 'No such review exists.');
 }
 
+function commentProblem(c: Context, error: CommentError): Response {
+  switch (error.kind) {
+    case 'review-not-found':
+    case 'comment-not-found':
+      return problem(c, 404, 'Not found', error.message);
+    case 'comment-deleted':
+      return problem(c, 410, 'Comment deleted', error.message);
+    case 'review-closed':
+      return problem(c, 409, 'Review closed', error.message);
+    case 'replied':
+      return problem(c, 409, 'Comment has replies', error.message);
+    case 'forbidden':
+      return problem(c, 403, 'Not allowed', error.message);
+    case 'too-large':
+      return problem(c, 413, 'Comment too large', error.message, [
+        { name: error.param ?? 'body', reason: 'Is larger than 10 KB.' },
+      ]);
+    case 'invalid':
+      return problem(c, 400, 'Invalid request', error.message, [
+        { name: error.param ?? 'body', reason: error.message },
+      ]);
+  }
+}
+
+/** An anchor as the comments list gives it, with no field that has no value. */
+function anchorView(record: AnchorRecord) {
+  const { anchor, lines } = record;
+  return {
+    revision: record.revision,
+    status: anchor.status,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    ...(anchor.range && { start: anchor.range.start, end: anchor.range.end }),
+    ...(lines && { lines }),
+    ...(anchor.diagramIndex !== null && { diagramIndex: anchor.diagramIndex }),
+  };
+}
+
+/** The longest context the server takes on each side of a selection. */
+const MAX_CONTEXT_LENGTH = 200;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCount(value: unknown, min: number): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
+}
+
+/** Check a new thread's body, and return the comment or the parameters it gets wrong. */
+export function parseRootComment(
+  body: unknown,
+): { comment: NewRootComment } | { invalid: InvalidParam[] } {
+  if (!isObject(body)) return { invalid: [{ name: 'body', reason: 'Must be a JSON object.' }] };
+  const invalid: InvalidParam[] = [];
+  const { documentId, revision, body: text, sentToAgent, anchor } = body;
+  if (typeof documentId !== 'string' || documentId === '') {
+    invalid.push({ name: 'documentId', reason: 'Must be a document id.' });
+  }
+  if (!isCount(revision, 1))
+    invalid.push({ name: 'revision', reason: 'Must be a revision number.' });
+  if (typeof text !== 'string') invalid.push({ name: 'body', reason: 'Must be the comment text.' });
+  if (typeof sentToAgent !== 'boolean') {
+    invalid.push({ name: 'sentToAgent', reason: 'Must be true or false.' });
+  }
+  let selection: Selection | undefined;
+  if (!isObject(anchor)) {
+    invalid.push({ name: 'anchor', reason: 'Must be an object with the selected text.' });
+  } else {
+    const { quote, prefix, suffix, offset, diagramIndex } = anchor;
+    const before = invalid.length;
+    if (typeof quote !== 'string' || quote.trim() === '') {
+      invalid.push({ name: 'anchor.quote', reason: 'Must be the selected text.' });
+    }
+    for (const [name, value] of [
+      ['prefix', prefix],
+      ['suffix', suffix],
+    ] as const) {
+      if (typeof value !== 'string' || value.length > MAX_CONTEXT_LENGTH) {
+        invalid.push({
+          name: `anchor.${name}`,
+          reason: `Must be text of at most ${MAX_CONTEXT_LENGTH} characters.`,
+        });
+      }
+    }
+    if (!isCount(offset, 0)) invalid.push({ name: 'anchor.offset', reason: 'Must be an offset.' });
+    if (diagramIndex !== undefined && !isCount(diagramIndex, 0)) {
+      invalid.push({ name: 'anchor.diagramIndex', reason: 'Must be a diagram index.' });
+    }
+    if (invalid.length === before) {
+      selection = {
+        quote: quote as string,
+        prefix: prefix as string,
+        suffix: suffix as string,
+        offset: offset as number,
+        ...(diagramIndex !== undefined && { diagramIndex: diagramIndex as number }),
+      };
+    }
+  }
+  if (invalid.length > 0 || !selection) return { invalid };
+  return {
+    comment: {
+      documentId: documentId as string,
+      revision: revision as number,
+      body: text as string,
+      sentToAgent: sentToAgent as boolean,
+      selection,
+    },
+  };
+}
+
+/**
+ * Check a reply's body, and return the reply or the parameters it gets
+ * wrong. A person says whether the reply goes to the agent. The agent says
+ * which event it answers.
+ */
+export function parseReply(
+  body: unknown,
+  kind: Actor['kind'],
+): { reply: NewReply } | { invalid: InvalidParam[] } {
+  if (!isObject(body)) return { invalid: [{ name: 'body', reason: 'Must be a JSON object.' }] };
+  const invalid: InvalidParam[] = [];
+  const { body: text, sentToAgent, seq } = body;
+  if (typeof text !== 'string') invalid.push({ name: 'body', reason: 'Must be the reply text.' });
+  if (kind === 'human' && typeof sentToAgent !== 'boolean') {
+    invalid.push({ name: 'sentToAgent', reason: 'Must be true or false.' });
+  }
+  if (kind === 'agent' && sentToAgent !== undefined) {
+    invalid.push({ name: 'sentToAgent', reason: "The agent's replies never go to the agent." });
+  }
+  if (seq !== undefined && !isCount(seq, 1)) {
+    invalid.push({ name: 'seq', reason: 'Must be the sequence number of an event.' });
+  }
+  if (invalid.length > 0) return { invalid };
+  return {
+    reply: {
+      body: text as string,
+      sentToAgent: sentToAgent === true,
+      ...(seq !== undefined && { seq: seq as number }),
+    },
+  };
+}
+
+/** Check the publish body's `anchors`, and return the hints or the parameters it gets wrong. */
+function parseHints(
+  anchors: unknown,
+): { hints: Map<string, AnchorHint> } | { invalid: InvalidParam[] } {
+  if (!isObject(anchors)) {
+    return { invalid: [{ name: 'anchors', reason: 'Must be an object keyed by comment id.' }] };
+  }
+  const invalid: InvalidParam[] = [];
+  const hints = new Map<string, AnchorHint>();
+  for (const [commentId, hint] of Object.entries(anchors)) {
+    if (hint === 'removed') {
+      hints.set(commentId, 'removed');
+    } else if (
+      isObject(hint) &&
+      typeof hint.quote === 'string' &&
+      hint.quote.trim() !== '' &&
+      Object.keys(hint).length === 1
+    ) {
+      hints.set(commentId, { quote: hint.quote });
+    } else {
+      invalid.push({
+        name: `anchors.${commentId}`,
+        reason: 'Must be "removed" or {"quote": "<new text>"}.',
+      });
+    }
+  }
+  return invalid.length > 0 ? { invalid } : { hints };
+}
+
 function digest(text: string): Buffer {
   return createHash('sha256').update(text).digest();
 }
@@ -272,7 +666,13 @@ export function parsePublishRequest(
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { invalid: [{ name: 'body', reason: 'Must be a JSON object.' }] };
   }
-  const { review, new: newReview, note, files } = body as Record<string, unknown>;
+  const { review, new: newReview, note, files, anchors } = body as Record<string, unknown>;
+  let hints: Map<string, AnchorHint> | undefined;
+  if (anchors !== undefined) {
+    const parsed = parseHints(anchors);
+    if ('invalid' in parsed) invalid.push(...parsed.invalid);
+    else hints = parsed.hints;
+  }
   if (review !== undefined && (typeof review !== 'string' || review === '')) {
     invalid.push({ name: 'review', reason: 'Must be a review id.' });
   }
@@ -337,6 +737,7 @@ export function parsePublishRequest(
       newReview: newReview === true,
       ...(note !== undefined && { note: note as string }),
       files: parsedFiles,
+      ...(hints && { anchors: hints }),
     },
   };
 }

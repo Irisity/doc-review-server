@@ -263,13 +263,21 @@ function rewriteAnchor(node: Element, baseDir: string | null, fileName: string |
   // a link above the repository's root names nothing in the repository. The
   // click explains that the review doesn't hold the file.
   const inRepository = /^file:/i.test(href) ? null : resolveInRepository(classified, baseDir);
-  if (inRepository == null || getExt(classified.path) !== '.md') {
-    props['dataMdrLocalOther'] = inRepository || classified.path;
+  // The repository's root itself, an empty path, names no file either.
+  if (!inRepository) {
+    props['dataMdrLocalOther'] = classified.path;
     node.properties = props;
     return;
   }
 
-  props['dataMdrLocalMd'] = inRepository;
+  // A file in the repository may be a document the review holds even when its
+  // name doesn't end in .md, such as README, so it keeps its fragment and line
+  // for the web client to open.
+  if (getExt(classified.path) === '.md') {
+    props['dataMdrLocalMd'] = inRepository;
+  } else {
+    props['dataMdrLocalOther'] = inRepository;
+  }
   if (classified.fragment) {
     props['dataMdrFragment'] = classified.fragment;
   }
@@ -283,7 +291,8 @@ function rewriteAnchor(node: Element, baseDir: string | null, fileName: string |
  * Mark local links for the web client. A link to a markdown file in the same
  * repository gets the file's path from the repository's root in
  * `data-mdr-local-md`, and any other local link gets `data-mdr-local-other`.
- * Both lose their href. Images stay as written.
+ * Both lose their href. A link to a file in the repository keeps its fragment
+ * and line, whatever the file's name. Images stay as written.
  */
 export const rewriteLocalUrls: Plugin<[Options?], Root> = (options) => {
   const filePath = options?.filePath;

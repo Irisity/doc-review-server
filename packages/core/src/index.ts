@@ -6,6 +6,7 @@ export type {
   RenderedText,
   SourceSpan,
 } from './format';
+export { MAX_COMMENT_BYTES } from './comments';
 export { normalizeLineEndings } from './line-endings';
 export { sourceLines, sourceSpan } from './source-span';
 export { markdownFormat, renderMarkdownRevision, MARKDOWN_RENDER_OPTIONS } from './markdown/plugin';
@@ -20,3 +21,24 @@ export {
   compareVersions,
   isVersion,
 } from './version';
+export type { TracedBlock } from './format';
+export {
+  APPROXIMATE_THRESHOLD,
+  CONTEXT_LENGTH,
+  anchorLines,
+  placeSelection,
+  reanchor,
+} from './anchoring/anchor';
+export type {
+  Anchor,
+  AnchorBase,
+  AnchorHint,
+  AnchorStatus,
+  ReanchorOptions,
+  RevisionText,
+  Selection,
+} from './anchoring/anchor';
+export { findQuote } from './anchoring/find-quote';
+export type { QuoteContext, QuoteMatch, TextRange } from './anchoring/find-quote';
+export { sourceChanges } from './anchoring/source-changes';
+export type { SourceChange } from './anchoring/source-changes';

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fetchVersion, type VersionInfo } from './client';
+import { ApiClient, checkVersion, fetchVersion, type VersionInfo } from './client';
 import { prepareDataDir, readAgentToken, readServerInfo, serverLogPath } from './data-dir';
 import { CliError } from './errors';
 
@@ -23,6 +23,19 @@ export interface ConnectOptions {
   env: NodeJS.ProcessEnv;
   /** How long to wait for a started server to answer. */
   startTimeoutMs?: number;
+}
+
+/**
+ * Connect to the server, check that it supports this tool's version, and
+ * return a client that sends it the agent token.
+ */
+export async function connectClient(
+  options: ConnectOptions,
+  warn: (line: string) => void,
+): Promise<{ client: ApiClient; connection: Connection }> {
+  const connection = await connect(options);
+  checkVersion(connection.version, warn);
+  return { client: new ApiClient(connection.url, readAgentToken(options.dataDir)), connection };
 }
 
 /**

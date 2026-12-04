@@ -42,7 +42,6 @@ export function sanitizeRenderedMarkdown(html: string): string {
     // the target="_blank" the pipeline puts on external links gets stripped.
     ADD_ATTR: [
       'target',
-      'data-comment-ids',
       'data-mdr-local-md',
       'data-mdr-fragment',
       'data-mdr-line',
@@ -53,5 +52,9 @@ export function sanitizeRenderedMarkdown(html: string): string {
       'data-src-start',
       'data-src-end',
     ],
+    // DOMPurify lets every other data-* attribute through. The web client
+    // writes data-comment-ids on the highlights it adds after sanitizing, so a
+    // document that writes its own would fake a comment's highlight.
+    FORBID_ATTR: ['data-comment-ids'],
   });
 }

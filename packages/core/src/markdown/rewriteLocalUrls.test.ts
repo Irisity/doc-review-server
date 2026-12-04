@@ -372,6 +372,20 @@ describe('rewriteLocalUrls plugin', () => {
     expect(out).not.toContain('data-mdr-local-md');
   });
 
+  it('keeps the fragment and line of a link to a repository file whose name lacks .md', () => {
+    const withFragment = runPlugin('<a href="../../README#setup">x</a>', FILE);
+    expect(withFragment).toContain('data-mdr-local-other="README"');
+    expect(withFragment).toContain('data-mdr-fragment="setup"');
+    const withLine = runPlugin('<a href="../../README#L12">x</a>', FILE);
+    expect(withLine).toContain('data-mdr-line="12"');
+  });
+
+  it('gives a link above the repository root no fragment, because it opens nothing', () => {
+    const out = runPlugin('<a href="../../../outside#setup">x</a>', FILE);
+    expect(out).toContain('data-mdr-local-other="../../../outside"');
+    expect(out).not.toContain('data-mdr-fragment');
+  });
+
   it('marks a local folder link as one the review cannot open', () => {
     const out = runPlugin('<a href="/abs/docs/">x</a>', FILE);
     expect(out).toContain('href="#"');

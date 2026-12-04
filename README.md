@@ -10,7 +10,7 @@ It has two programs:
 - `doc-review-server` is the server. It keeps every review in a SQLite database, and it serves
   the web client, the page in the browser where you read each review.
 - `doc-review` is the command-line tool that the agent runs. It publishes revisions to the server,
-  and starts the server when none is running.
+  lists the comments and answers them, and starts the server when none is running.
 
 Only the people building doc-review-server use it today. They run both programs from a clone of
 this repository.
@@ -48,8 +48,14 @@ running, the command starts one in the background and prints the path of its log
 Open the review link in a browser to read the review. The page opens the review's first document
 at its latest revision. The left panel lists the review's documents and the outline of the one you
 are reading, and the top bar lets you pick an older revision. **Display** in the top bar sets the
-font and a light, dark or system theme, and the browser keeps your choice. This build has no
-comments yet, so a reviewer can read each revision but can't comment on it.
+font and a light, dark or system theme, and the browser keeps your choice.
+
+To comment, select text in the document, or a label in a diagram, and write the comment in the card
+that opens beside it. **Send to agent** decides whether the agent receives it. Each thread shows
+beside the text it was made on, where reviewers can reply, resolve it and reopen it. You can edit or
+delete your own comment until someone replies after it. When a new revision moves a comment to
+changed text, its card shows the text it was first made on. A comment whose text is gone is listed
+under the document. The document list counts each document's open threads.
 
 `doc-review publish` takes these options:
 
@@ -58,12 +64,38 @@ comments yet, so a reviewer can read each revision but can't comment on it.
 | `--review <id>` | Publishes to this review. |
 | `--new` | Starts a fresh review, even when one already holds the files. |
 | `--note <text>` | Gives the new revisions a change note. |
+| `--anchors <file>` | Reads re-anchoring hints from a JSON file, as described below. |
 | `--json` | Prints the server's answer as one JSON object. When the command started a server, the object also holds `serverLog`, the path of that server's log. |
 | `--help` | Prints the options of `publish`. |
 
 Without `--review`, `publish` continues the newest review that holds any of the files, and it
 reopens that review when it is closed. It skips
 each file whose content has not changed since its document's latest revision.
+
+Each new revision carries every open comment on its document to the text it was made on. When the
+agent rewrote a comment's text, a hint file tells the server where the text went. The file holds
+one JSON object, keyed by the id of each thread whose quoted text changed. Each value is either `{"quote": "<new text>"}`, with the new text copied exactly from the
+edited file, or `"removed"` when the text is gone:
+
+```json
+{
+  "c_v6hq3ytw2mfz7ka4pxnd5jbs2u": { "quote": "probe runs every minute" },
+  "c_2mfz7ka4pxnd5jbs2uv6hq3ytw": "removed"
+}
+```
+
+The tool checks the file's shape before it publishes anything. The server refuses the whole publish
+when an id names no thread of the review.
+
+These commands work with a review's comments:
+
+| Command | What it does |
+| --- | --- |
+| `doc-review comments [--json] <review \| file>` | Lists every thread of the review, with its state, its comments and replies, the sequence number of each comment's latest event, and where its text sits: in the latest revision for an open thread, and in the revision it was resolved on for a resolved one. In place of the review's id, it takes one of the review's files, and then uses your newest review that holds the file. It prints each comment's text on indented lines that start with `\| `, marked as reviewer text. |
+| `doc-review reply --seq <seq> [--json] <comment>` | Replies in the comment's thread, with the text it reads from standard input. `--seq` gives the sequence number of the latest event about that comment that the agent read, such as the one `comments` prints. |
+| `doc-review resolve [--json] <comment>` | Resolves the comment's thread. |
+
+With `--json`, each command prints one JSON object. Each command's `--help` lists its options.
 
 `doc-review --version` prints the tool's version, and `doc-review --help` lists its commands.
 
@@ -114,16 +146,20 @@ way revokes every reviewer cookie.
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs every test. The tests that start processes build the bundles first. |
+| `npm test` | Runs every test except the end-to-end tests. The tests that start processes build the bundles first. |
+| `npm run test:e2e` | Builds everything, then runs the end-to-end tests in `e2e/`, where Playwright drives browsers as reviewers and the tests play the agent through the tool. |
 | `npm run lint` | Runs ESLint. |
 | `npm run typecheck` | Type-checks every package. |
 | `npm run format` | Formats every file with Prettier. |
+
+Before the first `npm run test:e2e`, install Playwright's Chromium with `npx playwright install chromium`.
 
 The tests never touch your own server or data directory. Each test that starts a process gives it a
 temporary data directory and port, and each test that starts a server also gives it a temporary
 home folder.
 
-The corpus tests check rendering against real documents from other Irisity repositories. Those
+The corpus tests check rendering and anchoring against real documents from other Irisity
+repositories. Those
 documents have their own access rules, so the corpus lives outside this repository, in
 `~/doc-review-corpus`. Build it once. The script's first argument is the output folder, which
 must be empty or missing. Each further argument is a local checkout of a git repository. The
@@ -134,5 +170,5 @@ node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi
 ```
 
 To rebuild the corpus after those repositories change, delete the folder and run the command
-again. `npm test` then runs the corpus tests too. Run them before you call a change to `packages/core` done.
-`AGENTS.md` tells agents to do that.
+again. Once the corpus exists, `npm test` runs the corpus tests too. Run them before you call a
+change to `packages/core` or `packages/web` done. `AGENTS.md` tells agents to do that.

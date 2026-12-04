@@ -26,6 +26,28 @@ export interface RenderedText {
    * from the whole entity or escape.
    */
   sourceEnd: Int32Array;
+  /**
+   * The blocks that carry their source span in the rendered HTML, in source
+   * order, with a parent before the blocks it holds. Text that can't be traced
+   * takes its lines from the innermost block that holds it.
+   */
+  blocks: TracedBlock[];
+  /**
+   * The blocks that only the browser can draw, such as Mermaid diagrams, in
+   * source order. Inside them the browser's text differs from `text`, which
+   * holds their code.
+   */
+  diagrams: TracedBlock[];
+}
+
+/** A block of a rendered revision, with where it sits in the source and in the rendered text. */
+export interface TracedBlock {
+  /** The whole block in the source, such as a diagram's fenced block with its fences. */
+  span: SourceSpan;
+  /** Where the block's text starts in the rendered text. */
+  start: number;
+  /** Where the block's text ends in the rendered text, exclusive. */
+  end: number;
 }
 
 /** A half-open range `[start, end)` of offsets in a revision's source. */

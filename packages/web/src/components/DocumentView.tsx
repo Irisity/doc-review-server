@@ -1,5 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { useMermaidRenderer } from '../hooks/useMermaidRenderer';
+import {
+  paintHighlights,
+  showActiveThread,
+  type Highlight,
+  type SelectionHighlight,
+} from '../lib/comment-highlights';
+import { markDiagram } from '../lib/diagrams';
 import { assignHeadingIds } from '../lib/heading-slugs';
 import { lineStartOffset } from '../lib/render-revision';
 import type { TocHeading } from './TableOfContents';
@@ -14,10 +21,11 @@ export interface ScrollTarget {
 
 /** A click on a link to a file in the same repository. */
 export interface LocalLink {
-  /** The file's path from the repository's root. */
+  /**
+   * The file's path from the repository's root, or the link's path as written
+   * when it leads outside the repository.
+   */
   path: string;
-  /** True when the link names a markdown file the review may hold. */
-  markdown: boolean;
   fragment?: string;
   line?: number;
 }
@@ -32,7 +40,21 @@ interface Props {
   scrollTarget: ScrollTarget | null;
   onHeadings: (headings: TocHeading[]) => void;
   onLocalLink: (link: LocalLink) => void;
+  /** Receives the article element, where the reader selects text to comment on. */
+  articleRef?: React.RefObject<HTMLElement | null>;
+  /** The threads to highlight. Keep the array stable: each new one repaints the article. */
+  highlights?: readonly Highlight[];
+  /** The selection a new comment is being written on, highlighted until the form closes. */
+  selection?: SelectionHighlight | null;
+  /** The thread whose highlights show as active. */
+  activeThreadId?: string | null;
+  /** A click on a thread's highlight. */
+  onHighlightClick?: (threadId: string) => void;
+  /** Runs after each repaint, with the threads whose quote the page could not find. */
+  onPainted?: (unpainted: ReadonlySet<string>) => void;
 }
+
+const NO_HIGHLIGHTS: readonly Highlight[] = [];
 
 /**
  * Show one rendered revision. The component owns the article's DOM: it sets
@@ -46,8 +68,15 @@ export const DocumentView = memo(function DocumentView({
   scrollTarget,
   onHeadings,
   onLocalLink,
+  articleRef,
+  highlights = NO_HIGHLIGHTS,
+  selection = null,
+  activeThreadId = null,
+  onHighlightClick,
+  onPainted,
 }: Props) {
-  const containerRef = useRef<HTMLElement>(null);
+  const ownRef = useRef<HTMLElement>(null);
+  const containerRef = articleRef ?? ownRef;
   const diagrams = useMermaidRenderer(source, theme);
   // The HTML the content effect last put in the article.
   const renderedHtml = useRef<string | null>(null);
@@ -80,22 +109,30 @@ export const DocumentView = memo(function DocumentView({
     renderedHtml.current = html;
     container.innerHTML = html;
     assignHeadingIds(container);
+    // Every Mermaid code block counts toward a diagram's index, drawn or not,
+    // because the server counts them all in source order.
+    const diagramElements: HTMLElement[] = [];
     for (const pre of container.querySelectorAll('pre')) {
       const code = pre.querySelector('code.language-mermaid');
-      const diagram = code && diagrams.get((code.textContent || '').trim());
+      if (!code) continue;
+      const diagram = diagrams.get((code.textContent || '').trim());
+      let element: HTMLElement = pre;
       if (diagram?.svg) {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'mermaid-block';
+        element = document.createElement('div');
+        element.className = 'mermaid-block';
         // The SVG is already sanitized in mermaid-renderer.ts.
-        wrapper.innerHTML = diagram.svg;
-        pre.replaceWith(wrapper);
+        element.innerHTML = diagram.svg;
+        pre.replaceWith(element);
       } else if (diagram?.error) {
-        const error = document.createElement('div');
-        error.className = 'mermaid-block mermaid-error';
-        error.textContent = `The diagram can't be drawn: ${diagram.error}`;
-        pre.replaceWith(error);
+        element = document.createElement('div');
+        element.className = 'mermaid-block mermaid-error';
+        element.textContent = `The diagram can't be drawn: ${diagram.error}`;
+        pre.replaceWith(element);
       }
+      markDiagram(element, diagramElements.length);
+      diagramElements.push(element);
     }
+    onPainted?.(paintHighlights(container, highlights, diagramElements, selection));
     onHeadings(
       Array.from(container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')).map((h) => ({
         id: h.id,
@@ -109,7 +146,14 @@ export const DocumentView = memo(function DocumentView({
     if (!htmlChanged && scrolledTo.current) {
       findTarget(container, source, scrolledTo.current)?.scrollIntoView?.({ block: 'start' });
     }
-  }, [html, source, diagrams, onHeadings]);
+  }, [html, source, diagrams, onHeadings, highlights, selection, onPainted, containerRef]);
+
+  // The active thread's highlights get `data-active`, without a repaint.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    showActiveThread(container, activeThreadId);
+  }, [html, diagrams, highlights, selection, activeThreadId, containerRef]);
 
   // Scroll to the target, or to the top when the revision has none, once per
   // revision shown. The same revision scrolls again only for a new link to a
@@ -133,6 +177,9 @@ export const DocumentView = memo(function DocumentView({
   }, [html, scrollTarget]);
 
   function handleClick(event: MouseEvent<HTMLElement>) {
+    const highlight = (event.target as Element).closest<HTMLElement>('[data-comment-ids]');
+    const threadId = highlight?.dataset.commentIds?.split(',')[0];
+    if (threadId && containerRef.current?.contains(highlight)) onHighlightClick?.(threadId);
     const anchor = (event.target as Element).closest('a');
     if (!anchor || !containerRef.current?.contains(anchor)) return;
     const markdownPath = anchor.getAttribute('data-mdr-local-md');
@@ -142,7 +189,6 @@ export const DocumentView = memo(function DocumentView({
       const line = Number(anchor.getAttribute('data-mdr-line'));
       onLocalLink({
         path: markdownPath ?? otherPath ?? '',
-        markdown: markdownPath !== null,
         fragment: anchor.getAttribute('data-mdr-fragment') ?? undefined,
         line: Number.isSafeInteger(line) && line > 0 ? line : undefined,
       });

@@ -25,6 +25,9 @@ Each entry names the md-redline code first and this repository's copy second.
   - Its comments describe doc-review's source mapping where md-redline's
     described marker anchoring. They also drop md-redline's references to its
     own settings and style sheet.
+  - Its sanitize schema drops `data-comment-ids` from `mark` elements. The web
+    client writes that attribute on the highlights it adds, so a document must
+    not write its own.
 - `src/markdown/pipeline.test.ts` is
   `packages/core/src/markdown/pipeline.test.ts`. The copy has these changes:
   - It drops the tests for comment markers and for `keepLineBreaks`.
@@ -33,6 +36,18 @@ Each entry names the md-redline code first and this repository's copy second.
     md-redline's described comment anchoring.
   - Its link and image tests give the document's path from the repository's
     root, and they expect the link rewriter's changes listed below.
+  - It adds a test that the pipeline strips a `data-comment-ids` attribute
+    that the document writes itself.
+- `src/lib/diff.ts` and its test are `packages/core/src/diff/line-diff.ts`
+  and its test. The test imports `./line-diff`, and nothing else changes.
+- `flexibleSearch` in `src/components/MarkdownViewer.tsx` is part of
+  `packages/core/src/anchoring/find-quote.ts`. The copy has these changes:
+  - It returns a `TextRange`.
+  - `findQuote` calls it to collect every match of a quote's words with any
+    whitespace between them, where md-redline's `findMatchRange` takes the
+    first match or the one nearest an offset. `findQuote` then picks the match
+    whose context fits best.
+  - The rest of `find-quote.ts` is new code.
 - `src/markdown/rewriteLocalUrls.ts` and its test are
   `packages/core/src/markdown/rewriteLocalUrls.ts` and its test. The copy has
   these changes:
@@ -43,6 +58,9 @@ Each entry names the md-redline code first and this repository's copy second.
   - It adds `resolveInRepository`, which resolves a link to a path from the
     root. A link that climbs above the root, and a `file://` link, get
     `data-mdr-local-other`, so they never open a document in the review.
+  - A link to any other file in the repository keeps its fragment and line,
+    whatever the file's name, because a document such as `README` may lack the
+    `.md` extension.
   - A query-only link, such as `?tab=2`, counts as a link to the document's own
     file. A link to the site's root gets `data-mdr-local-other` with the value
     `/`, so neither leaves the review.
@@ -63,7 +81,11 @@ Each entry names the md-redline code first and this repository's copy second.
   `packages/web/src/lib/sanitize-html.ts` and its test. The test imports the
   pipeline from `@doc-review/core`. Its local-link test gives the document's
   path from the repository's root, and it adds a test that the sanitizer keeps
-  the classes code highlighting adds.
+  the classes code highlighting adds. The sanitizer forbids `data-comment-ids`
+  on every element, where md-redline's allowed it. The web client writes that
+  attribute on the highlights it adds, so a document must not write its own.
+  The test that md-redline's sanitizer keeps the attribute becomes a test that
+  it strips it.
 - `src/lib/heading-slugs.ts` and its test are
   `packages/web/src/lib/heading-slugs.ts` and its test. The copy has these
   changes:
@@ -100,6 +122,103 @@ Each entry names the md-redline code first and this repository's copy second.
     side panel that holds it.
   - Its empty state no longer grows to fill the panel, and it gets padding of
     its own.
+- `src/lib/selection-resolver.ts` and its test are
+  `packages/web/src/lib/selection-resolver.ts` and its test. The copy has
+  these changes:
+  - It defines `SelectionInfo` itself. The type drops the selection's `rect`
+    and `html`, and the copy drops the call to `buildRangeHtml`, which
+    md-redline's `copy-selection-html.ts` defines and which built that HTML.
+  - It takes the context length from `CONTEXT_LENGTH` in `@doc-review/core`,
+    where md-redline wrote 40. Its comments drop md-redline's references to
+    the selection pill, the right-click menu and the clipboard.
+  - A selection inside a Mermaid diagram takes the whole label that holds it,
+    and a selection across several labels keeps its selected text. Its
+    context comes from that diagram's own text, and `diagramIndex` gives
+    the diagram's place in source order. The two-character minimum applies
+    only outside diagrams.
+  - It adds `textStartOf`, which measures a label's offset from its first
+    visible text node, so the text of a diagram's style sheet doesn't count.
+  - The test drops the `@vitest-environment jsdom` line, because every web
+    test runs in jsdom. It drops the stub of `Range.getBoundingClientRect`,
+    and it adds tests of selections in diagrams.
+- `src/hooks/useSelection.ts` and its test are
+  `packages/web/src/hooks/useSelection.ts` and its test. The copy has these
+  changes:
+  - It returns only the selection, `clearSelection` and `lockSelection`. It
+    drops pending touch and pen selections, adopting a selection, unlocking
+    without clearing, multi-click handling, blur handling and the routing of
+    right-clicks in WebKit.
+  - A middle-button release leaves the selection alone, where md-redline's
+    cleared it. Only a primary-button release commits or clears a selection.
+  - Escape leaves a locked selection alone, so a comment the reader has
+    started survives it. md-redline's Escape cleared a locked selection too.
+  - The test drops the `@vitest-environment jsdom` line and the cases for
+    what the copy drops. It keeps the mouse and Escape cases, rewritten for
+    the smaller hook.
+- `wrapText`, `createWrapTextIndex` and their helpers in
+  `src/components/MarkdownViewer.tsx` are `packages/web/src/lib/wrap-text.ts`.
+  Its test takes `src/components/wrapTextIndex.test.ts` and the "wrapText
+  return value" and "wrapText across inline code chips" tests from
+  `src/components/MarkdownViewer.test.tsx`. The copy has these changes:
+  - `wrapText` finds the quote with `findQuote` from `@doc-review/core`,
+    which replaces md-redline's `findMatchRange`. It takes an `exclude` list
+    of ranges that a match must not overlap.
+  - It drops the search highlights and the separate pass for Mermaid labels.
+  - The test renders with the pipeline from `@doc-review/core`, gives the
+    document's path from the repository's root, and drops the
+    `@vitest-environment jsdom` line. It adds tests of choosing between
+    repeats by context and hint, and of `exclude`.
+  - The test gives its two randomized tests a 20-second timeout, because they
+    can take longer than 5 seconds when every test file runs at once.
+- `src/lib/mermaid-highlights.ts` and its test are
+  `packages/web/src/lib/mermaid-highlights.ts` and its test. The copy has
+  these changes:
+  - It keeps `getMermaidHighlightTheme`, `applyMermaidHighlightStyles` and
+    `applyMermaidSvgTextHighlight` with its bounding-box helper. It drops the
+    code that stabilizes a diagram's layout and sizing.
+  - `getMermaidHighlightTheme` reads doc-review's custom properties, such as
+    `--mark-bg` and `--mark-line`.
+  - It adds `highlightWholeDiagram`, which marks a whole diagram when a
+    comment's label isn't in it.
+  - `applyMermaidSvgTextHighlight` marks its two rects with
+    `data-mdr-highlight-part`. The added `setMermaidSvgTextHighlightActive`
+    restyles a rect as active or not without drawing it again.
+  - The test drops the `@vitest-environment jsdom` line and the tests of the
+    dropped code. Its theme tests use doc-review's property names, and it adds
+    a test of `highlightWholeDiagram`.
+- `src/lib/margin-layout.ts` and its test are
+  `packages/web/src/lib/margin-layout.ts` and its test, unchanged.
+- `src/lib/anchor-measure.ts` and its test are
+  `packages/web/src/lib/anchor-measure.ts` and its test. The copy keeps only
+  `measureAnchorTopsWithin` and rewrites its doc comment. The test drops the
+  `@vitest-environment jsdom` line.
+- `src/hooks/useMarginLayout.ts` is
+  `packages/web/src/hooks/useMarginLayout.ts`. The copy has these changes:
+  - It takes the page element and a list of card ids, where md-redline's took
+    refs and comments. It drops the unused scroll ref, the `active` switch and
+    `orphanIds`.
+  - It measures the highlight of the selection being commented on as one more
+    card, under `NEW_COMMENT_ID`.
+  - It turns off one React hooks lint rule on the line that stores the
+    measured positions, which come from the painted DOM.
+  - Its comments describe doc-review's page.
+- `src/components/CommentForm.tsx`, `src/components/CommentCard.tsx`,
+  `src/components/ThreadCard.tsx` and `src/components/CommentsRail.tsx` are
+  the files of the same names in `packages/web/src/components`. Each copy
+  keeps the component's role and a few lines of md-redline's code, and the
+  rest is new code for doc-review's comments:
+  - `CommentForm` drops the selection pill, templates, drafts and quick
+    comment. It adds the Send to agent checkbox, which typing `@agent` ticks,
+    and the 10 KB limit.
+  - `CommentCard` drops md-redline's anchor repair, context menu, compact mode
+    and resolve modes. It shows a comment's author, time and whether it went
+    to the agent, and renders its text as text.
+  - `ThreadCard` takes md-redline's thread actions group and its accessible
+    name from md-redline's `CommentCard`. It shows the quote, the original quote when it differs, the anchor
+    status, the replies, a reply form, and Resolve or Reopen.
+  - `CommentsRail` keeps md-redline's anchored cards, which sit at the tops
+    that `useMarginLayout` gives and stay hidden until measured. It drops the
+    list density, bulk actions and the empty-gutter handling.
 - `normalizeHostname` and the Host, `Sec-Fetch-Site` and JSON body checks in
   `server/index.ts` are `packages/server/src/checks.ts`. The copy has these
   changes:

@@ -10,6 +10,13 @@ if (typeof window !== 'undefined') {
   Element.prototype.scrollIntoView ??= function scrollIntoView() {};
   // jsdom's own scrollTo only reports that it isn't implemented.
   window.scrollTo = () => {};
+  // jsdom lays nothing out, so it has no ResizeObserver. The comment cards
+  // measure themselves with one, and a test only needs the calls not to throw.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
 
   afterEach(() => {
     cleanup();

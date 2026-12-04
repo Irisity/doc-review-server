@@ -1,14 +1,14 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { ApiClient, checkVersion, PUBLISH_TIMEOUT_MS } from './client';
-import { readAgentToken } from './data-dir';
+import type { AnchorHint } from '@doc-review/core';
+import { PUBLISH_TIMEOUT_MS } from './client';
 import { CliError, UsageError } from './errors';
 import { nameDocument, type DocumentName } from './naming';
 import type { Context } from './main';
-import { connect } from './server';
+import { connectClient } from './server';
 
-export const PUBLISH_HELP = `Usage: doc-review publish [--review <id> | --new] [--note <text>] [--json] <file>...
+export const PUBLISH_HELP = `Usage: doc-review publish [--review <id> | --new] [--note <text>] [--anchors <file>] [--json] <file>...
 
 Uploads the files as new revisions of their documents, and prints the review's
 id and link. A file that matches its document's latest revision is skipped.
@@ -21,6 +21,12 @@ Options:
   --review <id>  Publish to this review.
   --new          Start a fresh review, even when one already holds the files.
   --note <text>  A change note that the new revisions carry.
+  --anchors <file>
+                 A JSON file of re-anchoring hints, keyed by the id of each
+                 open thread whose quoted text changed. Each value is either
+                 {"quote": "<the new text>"}, copied exactly from the edited
+                 file, or "removed" when the text is gone. For example:
+                 {"c_v6hq3ytw2mfz7ka4pxnd5jbs2u": {"quote": "probe runs every minute"}}
   --json         Print the server's answer as one JSON object.
 `;
 
@@ -50,6 +56,7 @@ export async function publishCommand(args: string[], context: Context): Promise<
       review: { type: 'string' },
       new: { type: 'boolean' },
       note: { type: 'string' },
+      anchors: { type: 'string' },
       json: { type: 'boolean' },
       help: { type: 'boolean' },
     },
@@ -66,6 +73,7 @@ export async function publishCommand(args: string[], context: Context): Promise<
     throw new UsageError('--note needs a text that is not blank.');
   }
 
+  const anchors = values.anchors === undefined ? undefined : readHints(context.cwd, values.anchors);
   const files = positionals.map((file) => readDocument(resolve(context.cwd, file), file));
   const seen = new Map<string, string>();
   for (const file of files) {
@@ -77,15 +85,14 @@ export async function publishCommand(args: string[], context: Context): Promise<
     seen.set(key, file.argument);
   }
 
-  const connection = await connect(context.connectOptions);
-  checkVersion(connection.version, context.err);
-  const client = new ApiClient(connection.url, readAgentToken(context.dataDir));
+  const { client, connection } = await connectClient(context.connectOptions, context.err);
   const response = await client.post<PublishResponse>(
     '/api/v1/publish',
     {
       ...(values.review !== undefined && { review: values.review }),
       ...(values.new && { new: true }),
       ...(values.note !== undefined && { note: values.note }),
+      ...(anchors !== undefined && { anchors }),
       files: files.map(({ repository, path, content }) => ({ repository, path, content })),
     },
     PUBLISH_TIMEOUT_MS,
@@ -118,13 +125,54 @@ export async function publishCommand(args: string[], context: Context): Promise<
   return 0;
 }
 
+/**
+ * Read the hint file that `--anchors` names, and check its shape, so a
+ * mistake fails before anything is published. The server checks that each
+ * id names a thread of the review.
+ */
+function readHints(cwd: string, argument: string): Record<string, AnchorHint> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(resolve(cwd, argument), 'utf8'));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const reason =
+      code === 'ENOENT'
+        ? 'it does not exist'
+        : error instanceof SyntaxError
+          ? `it is not valid JSON: ${error.message}`
+          : (error as Error).message;
+    throw new CliError(`Could not read the hint file ${argument}, because ${reason}.`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new CliError(`The hint file ${argument} must hold one JSON object, keyed by thread id.`);
+  }
+  const problems: string[] = [];
+  for (const [id, hint] of Object.entries(parsed)) {
+    const valid =
+      hint === 'removed' ||
+      (typeof hint === 'object' &&
+        hint !== null &&
+        !Array.isArray(hint) &&
+        Object.keys(hint).length === 1 &&
+        typeof (hint as { quote?: unknown }).quote === 'string' &&
+        (hint as { quote: string }).quote.trim() !== '');
+    if (!valid) problems.push(`  ${id}: must be "removed" or {"quote": "<the new text>"}.`);
+  }
+  if (problems.length > 0) {
+    throw new CliError([`The hint file ${argument} has invalid hints:`, ...problems].join('\n'));
+  }
+  return parsed as Record<string, AnchorHint>;
+}
+
 interface ReadDocument extends DocumentName {
   /** The file as the command line named it. */
   argument: string;
   content: string;
 }
 
-function readDocument(absolutePath: string, argument: string): ReadDocument {
+/** Read the file at `absolutePath` as UTF-8 text, and name its document. */
+export function readDocument(absolutePath: string, argument: string): ReadDocument {
   let real: string;
   let bytes: Buffer;
   try {

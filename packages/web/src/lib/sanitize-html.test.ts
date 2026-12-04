@@ -62,9 +62,12 @@ describe('sanitizeRenderedMarkdown on pipeline output', () => {
     expect(html).toContain('data-mdr-fragment="intro"');
   });
 
-  it('keeps data-comment-ids on mark elements', () => {
-    const html = sanitizeRenderedMarkdown('<mark data-comment-ids="c1,c2">hi</mark>');
-    expect(html).toContain('data-comment-ids="c1,c2"');
+  it('strips a data-comment-ids attribute from any element, so a document cannot fake a highlight', () => {
+    const html = sanitizeRenderedMarkdown(
+      '<mark data-comment-ids="c1,c2">hi</mark><span data-comment-ids="c3">x</span>',
+    );
+    expect(html).toContain('hi</mark>');
+    expect(html).not.toContain('data-comment-ids');
   });
 
   it('still strips script tags and event handlers', () => {

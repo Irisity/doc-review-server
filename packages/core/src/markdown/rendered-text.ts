@@ -1,5 +1,5 @@
 import type { Element, ElementContent, Root, RootContent, Text } from 'hast';
-import type { RenderedText } from '../format';
+import type { RenderedText, TracedBlock } from '../format';
 import { align, type AlignOptions, type Trace } from './align';
 
 /**
@@ -35,6 +35,10 @@ function isHidden(node: Node): boolean {
   return node.type === 'element' && HIDDEN_TEXT_TAGS.has(node.tagName.toLowerCase());
 }
 
+function isElement(node: ElementContent): node is Element {
+  return node.type === 'element';
+}
+
 function hasClass(element: Element, name: string): boolean {
   const className = element.properties?.className;
   return Array.isArray(className) && className.includes(name);
@@ -55,12 +59,21 @@ function visibleText(node: Node): string {
  */
 class RenderedTextBuilder {
   private readonly pieces: Piece[] = [];
+  /** The length of the rendered text so far. */
+  private length = 0;
+  private readonly blocks: TracedBlock[] = [];
+  private readonly diagrams: TracedBlock[] = [];
   private readonly source: string;
   private readonly bom: number;
 
   constructor(source: string) {
     this.source = source;
     this.bom = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  }
+
+  private push(piece: Piece): void {
+    this.pieces.push(piece);
+    this.length += piece.value.length;
   }
 
   private start(node: Node): number | undefined {
@@ -88,7 +101,40 @@ class RenderedTextBuilder {
       this.visitText(node, ancestors, outer, previousEnd);
       return;
     }
-    if (node.type === 'element' && this.visitContainer(node, ancestors)) return;
+    if (node.type !== 'element') {
+      this.visitChildren(node, ancestors, outer);
+      return;
+    }
+    const textStart = this.length;
+    if (!this.visitContainer(node, ancestors)) this.visitChildren(node, ancestors, outer);
+    this.recordBlock(node, textStart);
+  }
+
+  /** Record where an annotated block or a diagram's code block sits in both texts. */
+  private recordBlock(element: Element, textStart: number): void {
+    const { dataSrcStart, dataSrcEnd } = element.properties ?? {};
+    if (dataSrcStart !== undefined && dataSrcEnd !== undefined) {
+      this.blocks.push({
+        span: { start: Number(dataSrcStart), end: Number(dataSrcEnd) },
+        start: textStart,
+        end: this.length,
+      });
+    }
+    const code = element.tagName === 'pre' ? element.children.find(isElement) : undefined;
+    if (code?.tagName === 'code' && hasClass(code, 'language-mermaid')) {
+      const start = this.start(element);
+      const end = this.end(element);
+      if (start !== undefined && end !== undefined) {
+        this.diagrams.push({ span: { start, end }, start: textStart, end: this.length });
+      }
+    }
+  }
+
+  private visitChildren(
+    node: Node,
+    ancestors: Element[],
+    outer: { start?: number; end: number },
+  ): void {
     if (!('children' in node)) return;
     const inner = {
       start: this.start(node) ?? outer.start,
@@ -127,7 +173,7 @@ class RenderedTextBuilder {
         const c = this.source[from];
         if ((c === ' ' || c === '\n') && value[0] !== c) from++;
       }
-      this.pieces.push({
+      this.push({
         value,
         options: { ...options, from, lineStart: false, listMarkers: false },
       });
@@ -139,13 +185,13 @@ class RenderedTextBuilder {
     // previous sibling, such as a code block, may end before the line break
     // that ends its last line, so the search starts after that line break.
     const generated = /^\n*/.exec(value)![0].length;
-    if (generated > 0) this.pieces.push({ value: value.slice(0, generated), options: null });
+    if (generated > 0) this.push({ value: value.slice(0, generated), options: null });
     let from = previousEnd ?? outer.start;
     if (from !== undefined && generated > 0) {
       LINE_END.lastIndex = from;
       if (LINE_END.exec(this.source)) from = LINE_END.lastIndex;
     }
-    this.pieces.push({
+    this.push({
       value: value.slice(generated),
       options: from === undefined ? null : { ...options, from, lineStart: true, listMarkers: true },
     });
@@ -166,7 +212,7 @@ class RenderedTextBuilder {
     const start = this.start(element);
     const end = this.end(element);
     if (start === undefined || end === undefined) {
-      this.pieces.push({ value, options: null });
+      this.push({ value, options: null });
       return true;
     }
     const source = this.source;
@@ -196,7 +242,7 @@ class RenderedTextBuilder {
     // An indented code block ends before the line break after its last line,
     // and its text ends with that line break.
     const bound = codeBlock && source[end] === '\n' ? end + 1 : end;
-    this.pieces.push({
+    this.push({
       value,
       options: {
         from,
@@ -221,7 +267,16 @@ class RenderedTextBuilder {
       if (piece.options) align(this.source, piece.value, piece.options, trace, base);
       base += piece.value.length;
     }
-    return { text, sourceStart: trace.start, sourceEnd: trace.end };
+    // Blocks are recorded as their elements close, so a parent follows its
+    // children. Source order puts the parent first.
+    const order = (a: TracedBlock, b: TracedBlock) => a.start - b.start || b.end - a.end;
+    return {
+      text,
+      sourceStart: trace.start,
+      sourceEnd: trace.end,
+      blocks: this.blocks.sort(order),
+      diagrams: this.diagrams.sort(order),
+    };
   }
 }
 

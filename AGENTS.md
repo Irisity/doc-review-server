@@ -68,8 +68,8 @@ Tests that check anchoring and rendered text against real documents read them fr
 set. Those documents come from other Irisity repositories with their own access rules, so never
 commit the corpus or any document from it. Commit made-up documents to cover a new case.
 
-The author never runs the tests, so you run the corpus tests whenever they are needed:
-- Before you call any change to `packages/core` done, run `npm test`, and check in its output that
+The repository's owner never runs the tests and relies on agents to run them, so you run the corpus tests whenever they are needed:
+- Before you call any change to `packages/core` or `packages/web` done, run `npm test`, and check in its output that
   the corpus tests ran. A corpus test that skipped has "skipped: no corpus" in its name.
 - When `DOC_REVIEW_CORPUS` is unset and `~/doc-review-corpus` is missing, rebuild it with
   `node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi/rnd-workflow ~/innovi/common-audit-log ~/innovi/go-common`.

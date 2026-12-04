@@ -44,9 +44,39 @@ export class ApiError extends Error {
  * both become an `ApiError` whose message the page can show as it is.
  */
 async function getJson<T>(url: string, fetchFn: typeof fetch): Promise<T> {
+  const response = await send(url, { headers: { accept: 'application/json' } }, fetchFn);
+  return (await response.json()) as T;
+}
+
+/**
+ * Send a change to the server with a JSON body. The server refuses a write
+ * without a JSON body, so every method sends one, `DELETE` included. Returns
+ * the answer's JSON, or null when the answer has no body.
+ */
+async function sendJson<T>(
+  method: 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  body: object,
+  fetchFn: typeof fetch,
+): Promise<T | null> {
+  const response = await send(
+    url,
+    {
+      method,
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    fetchFn,
+  );
+  if (response.status === 204) return null;
+  return (await response.json()) as T;
+}
+
+/** Make a request, and turn a network failure or an error status into an `ApiError`. */
+async function send(url: string, init: RequestInit, fetchFn: typeof fetch): Promise<Response> {
   let response: Response;
   try {
-    response = await fetchFn(url, { headers: { accept: 'application/json' } });
+    response = await fetchFn(url, init);
   } catch {
     throw new ApiError(
       'The doc-review server cannot be reached. Check that it is still running, then reload the page.',
@@ -56,7 +86,7 @@ async function getJson<T>(url: string, fetchFn: typeof fetch): Promise<T> {
   if (!response.ok) {
     throw new ApiError(await problemDetail(response), response.status);
   }
-  return (await response.json()) as T;
+  return response;
 }
 
 /** The detail of a Problem Details answer, or a sentence about its status. */
@@ -84,4 +114,139 @@ export function fetchRevision(
     `/api/v1/reviews/${encodeURIComponent(reviewId)}/documents/${encodeURIComponent(documentId)}/revisions/${number}`,
     fetchFn,
   );
+}
+
+/** The person this browser signs in as. */
+export interface Me {
+  id: string;
+  name: string;
+}
+
+/** Who wrote a comment: a person in a browser, or the agent through the tool. */
+export interface CommentAuthor {
+  id: string;
+  name: string;
+  kind: 'human' | 'agent';
+}
+
+/** Where a thread sits on one revision of its document. */
+export interface CommentAnchor {
+  revision: number;
+  /**
+   * `placed` when the comment is on the words it was made on, `moved` when
+   * those words changed, and `orphaned` when the text is gone.
+   */
+  status: 'placed' | 'moved' | 'orphaned';
+  quote: string;
+  prefix: string;
+  suffix: string;
+  /** Where the quote starts in the server's rendered text, which holds diagram code. */
+  start?: number;
+  end?: number;
+  lines?: { start: number; end: number };
+  /** For a comment on a diagram, which diagram, counted from 0 in source order. */
+  diagramIndex?: number;
+}
+
+/** A comment or a reply. */
+export interface CommentEntry {
+  id: string;
+  author: CommentAuthor;
+  body: string;
+  sentToAgent: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A root comment with its replies. */
+export interface CommentThread extends CommentEntry {
+  documentId: string;
+  state: 'open' | 'resolved';
+  resolvedBy?: CommentAuthor;
+  /** One anchor per revision the thread was anchored on, oldest first. */
+  anchors: CommentAnchor[];
+  /** Oldest first. */
+  replies: CommentEntry[];
+}
+
+/** What a new thread is anchored to, in the browser's text of the revision in view. */
+export interface NewAnchor {
+  quote: string;
+  prefix: string;
+  suffix: string;
+  /** Where the quote starts in the browser's visible text. The server takes it as a hint. */
+  offset: number;
+  diagramIndex?: number;
+}
+
+export interface NewThread {
+  documentId: string;
+  revision: number;
+  body: string;
+  sentToAgent: boolean;
+  anchor: NewAnchor;
+}
+
+export function fetchMe(fetchFn: typeof fetch = fetch): Promise<Me> {
+  return getJson<Me>('/api/v1/me', fetchFn);
+}
+
+export async function fetchComments(
+  reviewId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<CommentThread[]> {
+  const { threads } = await getJson<{ threads: CommentThread[] }>(
+    `/api/v1/reviews/${encodeURIComponent(reviewId)}/comments`,
+    fetchFn,
+  );
+  return threads;
+}
+
+export async function createThread(
+  reviewId: string,
+  thread: NewThread,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  await sendJson(
+    'POST',
+    `/api/v1/reviews/${encodeURIComponent(reviewId)}/comments`,
+    thread,
+    fetchFn,
+  );
+}
+
+export async function postReply(
+  threadId: string,
+  reply: { body: string; sentToAgent: boolean },
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  await sendJson('POST', `${commentUrl(threadId)}/replies`, reply, fetchFn);
+}
+
+export async function editComment(
+  commentId: string,
+  body: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  await sendJson('PATCH', commentUrl(commentId), { body }, fetchFn);
+}
+
+export async function deleteComment(
+  commentId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  await sendJson('DELETE', commentUrl(commentId), {}, fetchFn);
+}
+
+export async function setThreadState(
+  threadId: string,
+  state: 'open' | 'resolved',
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  const action = state === 'resolved' ? 'resolve' : 'reopen';
+  await sendJson('POST', `${commentUrl(threadId)}/${action}`, {}, fetchFn);
+}
+
+function commentUrl(commentId: string): string {
+  return `/api/v1/comments/${encodeURIComponent(commentId)}`;
 }

@@ -58,3 +58,25 @@ export function readDocuments(folder: string): TestDocument[] {
   }
   return documents;
 }
+
+/** Two versions of one document, for the anchoring tests. */
+export interface DocumentPair {
+  /** The folder holding the pair, relative to the folder it came from. */
+  name: string;
+  before: string;
+  after: string;
+}
+
+/** Every folder under `folder` that holds a `before.md` and an `after.md`, in name order. */
+export function readPairs(folder: string): DocumentPair[] {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name === 'before.md')
+    .map((entry) => entry.parentPath)
+    .filter((pair) => existsSync(join(pair, 'after.md')))
+    .sort()
+    .map((pair) => ({
+      name: relative(folder, pair),
+      before: readFileSync(join(pair, 'before.md'), 'utf8'),
+      after: readFileSync(join(pair, 'after.md'), 'utf8'),
+    }));
+}

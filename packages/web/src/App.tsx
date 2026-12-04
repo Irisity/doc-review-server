@@ -1,13 +1,36 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CommentForm } from './components/CommentForm';
+import { CommentsRail } from './components/CommentsRail';
 import { DisplayMenu } from './components/DisplayMenu';
 import { DocumentList } from './components/DocumentList';
 import { DocumentView, type LocalLink, type ScrollTarget } from './components/DocumentView';
+import { OrphanedThreads } from './components/OrphanedThreads';
 import { RevisionPicker } from './components/RevisionPicker';
 import { TableOfContents, type TocHeading } from './components/TableOfContents';
+import type { ThreadActions } from './components/ThreadCard';
 import { useActiveHeading } from './hooks/useActiveHeading';
 import { useDisplaySettings } from './hooks/useDisplaySettings';
+import { NEW_COMMENT_ID, useMarginLayout } from './hooks/useMarginLayout';
+import { useSelection } from './hooks/useSelection';
 import { buildAddress, parseAddress, type PageAddress } from './lib/address';
-import { ApiError, fetchReview, fetchRevision, type Review, type Revision } from './lib/api';
+import {
+  ApiError,
+  createThread,
+  deleteComment,
+  editComment,
+  fetchComments,
+  fetchMe,
+  fetchReview,
+  fetchRevision,
+  postReply,
+  setThreadState,
+  type CommentThread,
+  type Me,
+  type Review,
+  type Revision,
+} from './lib/api';
+import type { Highlight, SelectionHighlight } from './lib/comment-highlights';
+import { openThreadCounts, threadsOnRevision } from './lib/comments';
 import { findDocument, readingOrder, splitPath } from './lib/documents';
 import { renderRevisionHtml } from './lib/render-revision';
 
@@ -25,6 +48,9 @@ interface Props {
   fetchFn?: typeof fetch;
 }
 
+const NO_THREADS: CommentThread[] = [];
+const NO_HIGHLIGHTS: Highlight[] = [];
+
 /** The review page: the document list and outline, the document, and the bars above it. */
 export function App({ fetchFn = fetch }: Props) {
   const [address, setAddress] = useState<PageAddress | null>(() =>
@@ -38,6 +64,23 @@ export function App({ fetchFn = fetch }: Props) {
   const [panelOpen, setPanelOpen] = useState(true);
   const display = useDisplaySettings();
   const activeHeading = useActiveHeading(headings);
+  const [me, setMe] = useState<Me | null>(null);
+  const [loadedComments, setComments] = useState<Loaded<CommentThread[]> | null>(null);
+  const [showResolved, setShowResolved] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [unpainted, setUnpainted] = useState<ReadonlySet<string>>(new Set());
+  const [paintTick, setPaintTick] = useState(0);
+  const articleRef = useRef<HTMLElement>(null);
+  // A state, not a ref: the page measures the cards against this element,
+  // which only exists once a document shows.
+  const [page, setPage] = useState<HTMLDivElement | null>(null);
+  const { selection, clearSelection, lockSelection } = useSelection(articleRef);
+  // A selection and an active thread belong to the revision they were made
+  // on, so the page drops them whenever it leaves for another place.
+  const leaveRevision = useCallback(() => {
+    clearSelection();
+    setActiveThreadId(null);
+  }, [clearSelection]);
 
   useEffect(() => {
     // The restored page is not the one a link opened, so it starts at the top
@@ -46,17 +89,22 @@ export function App({ fetchFn = fetch }: Props) {
       setAddress(parseAddress(window.location.pathname, window.location.search));
       setScrollTarget(null);
       setNotice(null);
+      leaveRevision();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [leaveRevision]);
 
-  const navigate = useCallback((next: PageAddress, target: ScrollTarget | null = null) => {
-    window.history.pushState(null, '', buildAddress(next));
-    setAddress(next);
-    setScrollTarget(target);
-    setNotice(null);
-  }, []);
+  const navigate = useCallback(
+    (next: PageAddress, target: ScrollTarget | null = null) => {
+      window.history.pushState(null, '', buildAddress(next));
+      setAddress(next);
+      setScrollTarget(target);
+      setNotice(null);
+      leaveRevision();
+    },
+    [leaveRevision],
+  );
 
   const reviewId = address?.reviewId;
   useEffect(() => {
@@ -71,6 +119,55 @@ export function App({ fetchFn = fetch }: Props) {
       cancelled = true;
     };
   }, [reviewId, fetchFn]);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Without a signed-in person, the page offers no Edit or Delete.
+    fetchMe(fetchFn).then(
+      (value) => !cancelled && setMe(value),
+      () => !cancelled && setMe(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchFn]);
+
+  // Every comments fetch takes a number, and only the newest fetch may set
+  // the comments, so a slow answer never replaces a newer one.
+  const commentsRequest = useRef(0);
+
+  // The review in view. A write that finishes after the reader moved to another
+  // review must not reload, or its number would drop the new review's fetch.
+  const reviewInView = useRef(reviewId);
+
+  const loadComments = useCallback(
+    (forReview: string) => {
+      const request = ++commentsRequest.current;
+      return fetchComments(forReview, fetchFn).then(
+        (value) => {
+          if (request === commentsRequest.current) {
+            setComments({ key: forReview, state: 'ready', value });
+          }
+        },
+        (error: unknown) => {
+          if (request === commentsRequest.current) {
+            setComments({ key: forReview, state: 'failed', error: errorMessage(error) });
+          }
+        },
+      );
+    },
+    [fetchFn],
+  );
+
+  const reloadComments = useCallback(async () => {
+    if (!reviewId || reviewId !== reviewInView.current) return;
+    await loadComments(reviewId);
+  }, [reviewId, loadComments]);
+
+  useEffect(() => {
+    reviewInView.current = reviewId;
+    if (reviewId) void loadComments(reviewId);
+  }, [reviewId, loadComments]);
 
   const review = loadedReview?.key === reviewId ? loadedReview : null;
   const documents = useMemo(
@@ -113,6 +210,121 @@ export function App({ fetchFn = fetch }: Props) {
 
   const revision = loadedRevision?.key === revisionKey ? loadedRevision : null;
   const shownRevision = revision?.state === 'ready' ? revision.value : null;
+
+  const comments = loadedComments?.key === reviewId ? loadedComments : null;
+  const threads = comments?.state === 'ready' ? comments.value : NO_THREADS;
+  const openCounts = useMemo(() => openThreadCounts(threads), [threads]);
+  const shownNumber = shownRevision?.number;
+  const shownDocument = document?.id;
+  const onRevision = useMemo(
+    () =>
+      shownDocument !== undefined && shownNumber !== undefined
+        ? threadsOnRevision(threads, shownDocument, shownNumber, showResolved)
+        : { anchored: [], orphaned: [] },
+    [threads, shownDocument, shownNumber, showResolved],
+  );
+  const resolvedHere = useMemo(
+    () =>
+      shownDocument !== undefined && shownNumber !== undefined
+        ? threadsOnRevision(threads, shownDocument, shownNumber, true).anchored.filter(
+            (t) => t.thread.state === 'resolved',
+          ).length
+        : 0,
+    [threads, shownDocument, shownNumber],
+  );
+  const highlights = useMemo<Highlight[]>(
+    () =>
+      onRevision.anchored.length === 0
+        ? NO_HIGHLIGHTS
+        : onRevision.anchored.map(({ thread, anchor }) => ({
+            id: thread.id,
+            quote: anchor.quote,
+            prefix: anchor.prefix,
+            suffix: anchor.suffix,
+            hint: anchor.start,
+            diagramIndex: anchor.diagramIndex,
+          })),
+    [onRevision],
+  );
+  const readOnly = review?.state === 'ready' && review.value.state === 'closed';
+  const commenting = selection !== null && !readOnly && shownRevision !== null;
+  const selectionHighlight = useMemo<SelectionHighlight | null>(
+    () =>
+      commenting && selection
+        ? {
+            text: selection.text,
+            contextBefore: selection.contextBefore,
+            contextAfter: selection.contextAfter,
+            offset: selection.offset,
+            diagramIndex: selection.diagramIndex,
+          }
+        : null,
+    [commenting, selection],
+  );
+  const railIds = useMemo(
+    () => [...(commenting ? [NEW_COMMENT_ID] : []), ...onRevision.anchored.map((t) => t.thread.id)],
+    [commenting, onRevision],
+  );
+  const layout = useMarginLayout(
+    page,
+    railIds,
+    commenting ? NEW_COMMENT_ID : activeThreadId,
+    paintTick,
+  );
+
+  const onPainted = useCallback((next: ReadonlySet<string>) => {
+    setUnpainted((prev) =>
+      prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : new Set(next),
+    );
+    setPaintTick((tick) => tick + 1);
+  }, []);
+
+  // Every write reloads the threads, whether it worked or not, because a
+  // failure such as a deleted comment means the page shows stale threads.
+  const actions = useMemo<ThreadActions>(() => {
+    const thenReload = async (write: () => Promise<void>) => {
+      try {
+        await write();
+      } finally {
+        await reloadComments();
+      }
+    };
+    return {
+      reply: (threadId, body, sentToAgent) =>
+        thenReload(() => postReply(threadId, { body, sentToAgent }, fetchFn)),
+      edit: (commentId, body) => thenReload(() => editComment(commentId, body, fetchFn)),
+      remove: (commentId) => thenReload(() => deleteComment(commentId, fetchFn)),
+      setState: (threadId, state) => thenReload(() => setThreadState(threadId, state, fetchFn)),
+    };
+  }, [reloadComments, fetchFn]);
+
+  const postThread = useCallback(
+    async (body: string, sentToAgent: boolean) => {
+      if (!reviewId || !shownDocument || shownNumber === undefined || !selection) return;
+      await createThread(
+        reviewId,
+        {
+          documentId: shownDocument,
+          revision: shownNumber,
+          body,
+          sentToAgent,
+          anchor: {
+            quote: selection.text,
+            prefix: selection.contextBefore,
+            suffix: selection.contextAfter,
+            offset: selection.offset,
+            ...(selection.diagramIndex !== undefined && {
+              diagramIndex: selection.diagramIndex,
+            }),
+          },
+        },
+        fetchFn,
+      );
+      clearSelection();
+      await reloadComments();
+    },
+    [reviewId, shownDocument, shownNumber, selection, fetchFn, clearSelection, reloadComments],
+  );
   const html = useMemo(
     () =>
       shownRevision && document ? renderRevisionHtml(shownRevision.content, document.path) : '',
@@ -152,8 +364,9 @@ export function App({ fetchFn = fetch }: Props) {
 
   const onLocalLink = useCallback(
     (link: LocalLink) => {
-      const linked =
-        link.markdown && document && findDocument(documents, document.repository, link.path);
+      // A document's name need not end in .md, such as README, so every local
+      // link may name one. A path outside the repository never matches.
+      const linked = document && findDocument(documents, document.repository, link.path);
       if (linked) {
         openDocument(linked.id, { fragment: link.fragment, line: link.line });
       } else {
@@ -196,6 +409,17 @@ export function App({ fetchFn = fetch }: Props) {
   const next = documents[position + 1];
   const reading = number ?? 1;
   const now = new Date();
+  const openHere =
+    onRevision.anchored.filter((t) => t.thread.state === 'open').length +
+    onRevision.orphaned.filter((t) => t.thread.state === 'open').length;
+  const threadProps = {
+    activeThreadId,
+    me,
+    readOnly,
+    now,
+    actions,
+    onSelect: setActiveThreadId,
+  };
 
   return (
     <div className="min-h-screen bg-page text-ink text-sm">
@@ -272,6 +496,21 @@ export function App({ fetchFn = fetch }: Props) {
               })
             }
           />
+          {comments?.state === 'ready' && (
+            <span className="text-muted text-[13px]">
+              {openHere} open {openHere === 1 ? 'comment' : 'comments'}
+            </span>
+          )}
+          {resolvedHere > 0 && (
+            <button
+              type="button"
+              aria-pressed={showResolved}
+              onClick={() => setShowResolved(!showResolved)}
+              className="text-link text-[13px] underline"
+            >
+              {showResolved ? 'Hide resolved' : `Show resolved (${resolvedHere})`}
+            </button>
+          )}
           {reading !== latest && (
             <span className="text-muted">
               You're reading an older revision.{' '}
@@ -324,6 +563,7 @@ export function App({ fetchFn = fetch }: Props) {
               <DocumentList
                 documents={documents}
                 currentId={document.id}
+                openCounts={openCounts}
                 onOpen={(id) => openDocument(id)}
               />
             </section>
@@ -351,69 +591,114 @@ export function App({ fetchFn = fetch }: Props) {
         <main
           className={`flex-1 min-w-0 px-10 pt-6 pb-16 ${panelOpen ? 'border-l border-line-soft' : ''}`}
         >
-          <div className="max-w-[760px] mx-auto">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-6 text-[13px] text-muted">
-              <span className="min-w-0 break-all">
-                {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
-                <span className="font-semibold text-ink">{name}</span>
-              </span>
-              <span className="ml-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Previous document"
-                  disabled={!previous}
-                  onClick={() => previous && openDocument(previous.id)}
-                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
-                >
-                  ‹
-                </button>
-                <span className="px-1">
-                  Document {position + 1} of {documents.length}
+          <div ref={setPage} className="flex items-start justify-center gap-8">
+            <div className="w-full max-w-[760px] min-w-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-6 text-[13px] text-muted">
+                <span className="min-w-0 break-all">
+                  {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
+                  <span className="font-semibold text-ink">{name}</span>
                 </span>
-                <button
-                  type="button"
-                  aria-label="Next document"
-                  disabled={!next}
-                  onClick={() => next && openDocument(next.id)}
-                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
-                >
-                  ›
-                </button>
-              </span>
-            </div>
-            {revision?.state === 'failed' ? (
-              <div
-                role="alert"
-                className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
-              >
-                <p className="m-0">{revision.error}</p>
-                {reading !== latest && (
+                <span className="ml-auto flex items-center gap-1">
                   <button
                     type="button"
-                    className="mt-2 font-semibold underline"
-                    onClick={() =>
-                      navigate({
-                        reviewId: address.reviewId,
-                        documentId: document.id,
-                        revision: latest,
-                      })
-                    }
+                    aria-label="Previous document"
+                    disabled={!previous}
+                    onClick={() => previous && openDocument(previous.id)}
+                    className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
                   >
-                    Go to the latest revision
+                    ‹
                   </button>
-                )}
+                  <span className="px-1">
+                    Document {position + 1} of {documents.length}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next document"
+                    disabled={!next}
+                    onClick={() => next && openDocument(next.id)}
+                    className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                  >
+                    ›
+                  </button>
+                </span>
               </div>
-            ) : shownRevision ? (
-              <DocumentView
-                html={html}
-                source={shownRevision.content}
-                theme={display.theme}
-                scrollTarget={scrollTarget}
-                onHeadings={setHeadings}
-                onLocalLink={onLocalLink}
-              />
-            ) : (
-              <p className="text-muted">Loading the document…</p>
+              {revision?.state === 'failed' ? (
+                <div
+                  role="alert"
+                  className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
+                >
+                  <p className="m-0">{revision.error}</p>
+                  {reading !== latest && (
+                    <button
+                      type="button"
+                      className="mt-2 font-semibold underline"
+                      onClick={() =>
+                        navigate({
+                          reviewId: address.reviewId,
+                          documentId: document.id,
+                          revision: latest,
+                        })
+                      }
+                    >
+                      Go to the latest revision
+                    </button>
+                  )}
+                </div>
+              ) : shownRevision ? (
+                <DocumentView
+                  html={html}
+                  source={shownRevision.content}
+                  theme={display.theme}
+                  scrollTarget={scrollTarget}
+                  onHeadings={setHeadings}
+                  onLocalLink={onLocalLink}
+                  articleRef={articleRef}
+                  highlights={highlights}
+                  selection={selectionHighlight}
+                  activeThreadId={activeThreadId}
+                  onHighlightClick={setActiveThreadId}
+                  onPainted={onPainted}
+                />
+              ) : (
+                <p className="text-muted">Loading the document…</p>
+              )}
+              {shownRevision && <OrphanedThreads threads={onRevision.orphaned} {...threadProps} />}
+            </div>
+            {shownRevision && (
+              <aside aria-label="Comments" className="flex-none w-[320px]">
+                {comments?.state === 'failed' ? (
+                  <p className="m-0 px-3 py-2.5 rounded-md border border-notice-line bg-notice-bg text-notice-ink text-[13px]">
+                    The comments can't be shown. {comments.error}
+                  </p>
+                ) : (
+                  <CommentsRail
+                    layout={layout}
+                    threads={onRevision.anchored}
+                    unpainted={unpainted}
+                    {...threadProps}
+                    newComment={
+                      commenting &&
+                      selection && (
+                        <div className="flex flex-col gap-2.5">
+                          <blockquote className="m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words">
+                            {selection.text}
+                          </blockquote>
+                          <CommentForm
+                            key={`${selection.offset}:${selection.text}`}
+                            label="New comment"
+                            submitLabel="Comment"
+                            initialSendToAgent
+                            autoFocus
+                            onStartTyping={lockSelection}
+                            onSubmit={postThread}
+                            onCancel={clearSelection}
+                          />
+                        </div>
+                      )
+                    }
+                  />
+                )}
+              </aside>
             )}
           </div>
         </main>

@@ -1,0 +1,198 @@
+/*
+ * Copied from md-redline (https://github.com/dejuknow/md-redline) at commit
+ * 250bd6a. THIRD_PARTY_NOTICES.md lists the file and any changes made to it.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 Dennis Ju
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+import { useState } from 'react';
+import type { CommentAnchor, CommentThread, Me } from '../lib/api';
+import { canChange, originalQuote, replyGoesToAgentByDefault } from '../lib/comments';
+import { CommentCard } from './CommentCard';
+import { CommentForm } from './CommentForm';
+
+/** The writes a thread card makes. Each rejects with an error whose message the card shows. */
+export interface ThreadActions {
+  reply: (threadId: string, body: string, sentToAgent: boolean) => Promise<void>;
+  edit: (commentId: string, body: string) => Promise<void>;
+  remove: (commentId: string) => Promise<void>;
+  setState: (threadId: string, state: 'open' | 'resolved') => Promise<void>;
+}
+
+export interface ThreadCardProps {
+  thread: CommentThread;
+  /** The thread's anchor on the revision in view. */
+  anchor: CommentAnchor;
+  active: boolean;
+  me: Me | null;
+  /** A closed review takes no comments, so the card shows no forms or actions. */
+  readOnly: boolean;
+  now: Date;
+  actions: ThreadActions;
+  onSelect: (threadId: string) => void;
+  /** Set when the page can't find the thread's quote in the revision in view. */
+  notFound?: boolean;
+}
+
+/** How much of the quote a card's accessible name holds. */
+const ANCHOR_LABEL_MAX = 60;
+
+/**
+ * A comment thread: the text it is on, its comments, a reply form, and
+ * Resolve or Reopen. Edit and Delete show only on the signed-in person's own
+ * comments, and only while nobody has replied after them.
+ */
+export function ThreadCard({
+  thread,
+  anchor,
+  active,
+  me,
+  readOnly,
+  now,
+  actions,
+  onSelect,
+  notFound = false,
+}: ThreadCardProps) {
+  const [replying, setReplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const original = originalQuote(thread);
+  const quote = anchor.status === 'orphaned' ? original : anchor.quote;
+  const anchorLabel =
+    quote.length > ANCHOR_LABEL_MAX ? `${quote.slice(0, ANCHOR_LABEL_MAX)}...` : quote;
+  const resolved = thread.state === 'resolved';
+  const entries = [thread, ...thread.replies];
+
+  const changeState = async () => {
+    setError(null);
+    try {
+      await actions.setState(thread.id, resolved ? 'open' : 'resolved');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <section
+      aria-label={`Comment by ${thread.author.name} on "${anchorLabel}"`}
+      aria-current={active ? 'true' : undefined}
+      data-thread-id={thread.id}
+      onClick={() => onSelect(thread.id)}
+      className={`rounded-lg border bg-surface shadow-sm ${
+        active ? 'border-[var(--thread-line)] shadow-md' : 'border-line'
+      } ${resolved ? 'opacity-80' : ''}`}
+    >
+      <div className="px-3 py-2.5 border-b border-line-soft rounded-t-lg bg-[var(--quote-bg)] flex flex-col gap-1">
+        <blockquote className="m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words">
+          {quote}
+        </blockquote>
+        {anchor.status !== 'orphaned' && anchor.quote !== original && (
+          <p className="m-0 text-xs text-muted break-words">
+            Originally on: <q className="italic">{original}</q>
+          </p>
+        )}
+        {(anchor.status === 'moved' || resolved || notFound) && (
+          <p className="m-0 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+            {anchor.status === 'moved' && (
+              <span
+                title="The text this comment was on changed, so the comment may no longer fit it."
+                className="px-1.5 rounded-full bg-notice-bg text-notice-ink"
+              >
+                Moved
+              </span>
+            )}
+            {resolved && (
+              <span className="px-1.5 rounded-full bg-open-bg text-open-ink">
+                Resolved{thread.resolvedBy ? ` by ${thread.resolvedBy.name}` : ''}
+              </span>
+            )}
+            {notFound && (
+              <span className="px-1.5 rounded-full bg-page-alt text-ink-2">
+                Not found on the page
+              </span>
+            )}
+          </p>
+        )}
+      </div>
+      {entries.map((entry, position) => (
+        <div
+          key={entry.id}
+          className={`px-3 py-3 ${position > 0 ? 'border-t border-line-soft' : ''}`}
+        >
+          <CommentCard
+            comment={entry}
+            me={me}
+            changeable={!readOnly && canChange(thread, entry, position, me)}
+            now={now}
+            onEdit={(body) => actions.edit(entry.id, body)}
+            onDelete={() => actions.remove(entry.id)}
+          />
+        </div>
+      ))}
+      {!readOnly && replying && (
+        <div className="px-3 py-3 border-t border-line-soft">
+          <CommentForm
+            label="Reply"
+            submitLabel="Reply"
+            initialSendToAgent={replyGoesToAgentByDefault(thread)}
+            autoFocus
+            onSubmit={async (body, sentToAgent) => {
+              await actions.reply(thread.id, body, sentToAgent);
+              setReplying(false);
+            }}
+            onCancel={() => setReplying(false)}
+          />
+        </div>
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="mx-3 mb-2 px-2.5 py-2 rounded-md border border-notice-line bg-notice-bg text-notice-ink text-xs"
+        >
+          {error}
+        </p>
+      )}
+      {!readOnly && !replying && (
+        <div
+          role="group"
+          aria-label="Thread actions"
+          className="flex gap-2 px-3 py-2.5 border-t border-line-soft"
+        >
+          <button
+            type="button"
+            onClick={() => setReplying(true)}
+            className="px-2.5 py-1 rounded-md border border-line-input bg-surface text-ink text-[13px]"
+          >
+            Reply
+          </button>
+          <button
+            type="button"
+            onClick={() => void changeState()}
+            className="px-2.5 py-1 rounded-md border border-line-input bg-surface text-ink text-[13px]"
+          >
+            {resolved ? 'Reopen' : 'Resolve'}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

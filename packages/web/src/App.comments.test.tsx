@@ -1,0 +1,695 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { CommentAnchor, CommentEntry, CommentThread, Review } from './lib/api';
+
+// The diagram renderer stands in for Mermaid, as it does in App.test.tsx, and
+// draws every diagram with the two labels Server and Client.
+const renderMermaidBlock = vi.hoisted(() =>
+  vi.fn(async () => ({
+    svg:
+      '<svg xmlns="http://www.w3.org/2000/svg">' +
+      '<g><text>Server</text></g><g><text>Client</text></g></svg>',
+  })),
+);
+vi.mock('./lib/mermaid-renderer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./lib/mermaid-renderer')>()),
+  renderMermaidBlock,
+}));
+
+const ME = { id: 'u-me', name: 'Mia' };
+const OTHER = { id: 'u-other', name: 'Olle', kind: 'human' as const };
+const MINE = { ...ME, kind: 'human' as const };
+// The agent acts with the author's user id, so only its kind tells it apart.
+const AGENT = { id: 'u-me', name: 'Claude Code', kind: 'agent' as const };
+
+function review(state: Review['state'] = 'open', id = 'r1'): Review {
+  return {
+    id,
+    title: 'Milestone 2',
+    state,
+    documents: [
+      {
+        id: 'plan',
+        repository: 'org/server',
+        path: 'plan.md',
+        revisions: [
+          { number: 1, publishedAt: '2026-12-02T09:05:00Z' },
+          { number: 2, publishedAt: '2026-12-03T10:42:00Z' },
+        ],
+      },
+      {
+        id: 'guide',
+        repository: 'org/server',
+        path: 'guide.md',
+        revisions: [{ number: 1, publishedAt: '2026-12-03T08:00:00Z' }],
+      },
+    ],
+  };
+}
+
+const CONTENT: Record<string, string> = {
+  'plan:1': '# Plan\n\nOld words here.\n',
+  'plan:2': [
+    '# Phases',
+    '',
+    'First, run the tests.',
+    '',
+    'Then run the tests again.',
+    '',
+    'New words here.',
+  ].join('\n'),
+  'guide:1': '# Guide\n\nRead this.\n',
+};
+
+function anchor(overrides: Partial<CommentAnchor> = {}): CommentAnchor {
+  return { revision: 2, status: 'placed', quote: '', prefix: '', suffix: '', ...overrides };
+}
+
+function comment(id: string, author: CommentEntry['author'], body = `Body of ${id}`): CommentEntry {
+  return {
+    id,
+    author,
+    body,
+    sentToAgent: false,
+    createdAt: '2026-12-03T11:00:00Z',
+    updatedAt: '2026-12-03T11:00:00Z',
+  };
+}
+
+function thread(id: string, overrides: Partial<CommentThread> = {}): CommentThread {
+  return {
+    ...comment(id, MINE),
+    documentId: 'plan',
+    state: 'open',
+    anchors: [anchor({ quote: 'New words', suffix: ' here.' })],
+    replies: [],
+    ...overrides,
+  };
+}
+
+interface Sent {
+  method: string;
+  url: string;
+  contentType: string | null;
+  body: unknown;
+}
+
+/**
+ * A server that answers the page's reads from `state` and records every
+ * write. `answer` may replace the answer to a write. The server also holds a
+ * second review, r2, whose comments come from `state.otherThreads`.
+ */
+function fakeServer(options: {
+  threads?: CommentThread[];
+  reviewState?: Review['state'];
+  answer?: (write: Sent) => Response | undefined;
+  /** Replaces the text of revisions, keyed as `CONTENT` is, such as `plan:2`. */
+  content?: Record<string, string>;
+  /** Holds back the answer to the numbered read of the comments, counted from 1. */
+  delay?: (read: number) => Promise<void> | undefined;
+  /** Holds back the answer to a write until the returned promise settles. */
+  holdWrite?: (write: Sent) => Promise<void> | undefined;
+}) {
+  const state = { threads: options.threads ?? [], otherThreads: [] as CommentThread[] };
+  const writes: Sent[] = [];
+  let commentReads = 0;
+  let otherReads = 0;
+  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (method !== 'GET') {
+      const write: Sent = {
+        method,
+        url,
+        contentType: new Headers(init?.headers).get('content-type'),
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      };
+      writes.push(write);
+      await options.holdWrite?.(write);
+      const answer = options.answer?.(write);
+      if (answer) return answer;
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+      return Response.json({ id: 'new' }, { status: 201 });
+    }
+    if (url === '/api/v1/me') return Response.json(ME);
+    if (url === '/api/v1/reviews/r1') return Response.json(review(options.reviewState));
+    if (url === '/api/v1/reviews/r2') return Response.json(review(options.reviewState, 'r2'));
+    if (url === '/api/v1/reviews/r2/comments') {
+      otherReads += 1;
+      return Response.json({ threads: state.otherThreads });
+    }
+    if (url === '/api/v1/reviews/r1/comments') {
+      commentReads += 1;
+      const threads = state.threads;
+      await options.delay?.(commentReads);
+      return Response.json({ threads });
+    }
+    const match = /^\/api\/v1\/reviews\/r[12]\/documents\/(\w+)\/revisions\/(\d+)$/.exec(url);
+    const key = match && `${match[1]}:${match[2]}`;
+    const content = key && (options.content?.[key] ?? CONTENT[key]);
+    if (!match || content === undefined) {
+      return Response.json({ title: 'Not found', detail: 'No such thing.' }, { status: 404 });
+    }
+    return Response.json({ number: Number(match[2]), publishedAt: '', content });
+  });
+  return {
+    fetchFn: fetchFn as unknown as typeof fetch,
+    state,
+    writes,
+    commentReads: () => commentReads,
+    otherReads: () => otherReads,
+  };
+}
+
+async function openPage(server: ReturnType<typeof fakeServer>, path = '/r/r1') {
+  window.history.replaceState(null, '', path);
+  render(<App fetchFn={server.fetchFn} />);
+  await screen.findByRole('article', { name: 'Document' });
+  await waitFor(() => expect(server.commentReads()).toBeGreaterThan(0));
+}
+
+const article = () => screen.getByRole('article', { name: 'Document' });
+const card = (name: RegExp) => screen.getByRole('region', { name });
+const findCard = (name: RegExp) => screen.findByRole('region', { name });
+
+/** Select `text` inside the article's element that holds it, and release the mouse. */
+function select(text: string, occurrence = 0) {
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(article(), NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  const holders = nodes.filter((n) => n.data.includes(text));
+  const node = holders[occurrence];
+  const start = node.data.indexOf(text);
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + text.length);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(node.parentElement!, { button: 0 });
+}
+
+afterEach(() => {
+  window.getSelection()?.removeAllRanges();
+});
+
+describe('comments on the review page', () => {
+  it('creates a thread on the selected text, with its context and Send to agent ticked', async () => {
+    const server = fakeServer({});
+    await openPage(server);
+    await screen.findByRole('heading', { name: 'Phases' });
+
+    select('the tests', 1);
+    const field = await screen.findByLabelText('New comment');
+    expect((screen.getByLabelText('Send to agent') as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(field, { target: { value: 'Why twice?' } });
+    const reads = server.commentReads();
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+    const fullText = article().textContent!;
+    const offset = fullText.indexOf('Then run the tests') + 'Then run '.length;
+    expect(server.writes[0]).toEqual({
+      method: 'POST',
+      url: '/api/v1/reviews/r1/comments',
+      contentType: 'application/json',
+      body: {
+        documentId: 'plan',
+        revision: 2,
+        body: 'Why twice?',
+        sentToAgent: true,
+        anchor: {
+          quote: 'the tests',
+          prefix: fullText.slice(Math.max(0, offset - 40), offset),
+          suffix: fullText.slice(offset + 'the tests'.length).slice(0, 40),
+          offset,
+        },
+      },
+    });
+    // The page reloads the threads and closes the form.
+    await waitFor(() => expect(server.commentReads()).toBe(reads + 1));
+    await waitFor(() => expect(screen.queryByLabelText('New comment')).toBeNull());
+  });
+
+  it('sends the comment to the agent unticked when the reader unticks it', async () => {
+    const server = fakeServer({});
+    await openPage(server);
+    select('New words');
+    fireEvent.change(await screen.findByLabelText('New comment'), { target: { value: 'Hm.' } });
+    fireEvent.click(screen.getByLabelText('Send to agent'));
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+    expect((server.writes[0].body as { sentToAgent: boolean }).sentToAgent).toBe(false);
+  });
+
+  it('highlights a repeated quote where its context matches, not where its offset points', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('t1', {
+          anchors: [
+            // The start points at the first copy of the quote, and the context at the second.
+            anchor({ quote: 'run the tests', prefix: 'Then ', suffix: ' again.', start: 14 }),
+          ],
+        }),
+      ],
+    });
+    await openPage(server);
+    await waitFor(() =>
+      expect(article().querySelector('mark[data-comment-ids="t1"]')).not.toBeNull(),
+    );
+    const mark = article().querySelector('mark[data-comment-ids="t1"]')!;
+    expect(mark.textContent).toBe('run the tests');
+    expect(mark.closest('p')!.textContent).toBe('Then run the tests again.');
+    expect(await findCard(/Comment by Mia on "run the tests"/)).toBeTruthy();
+  });
+
+  describe('on a diagram', () => {
+    const WITH_DIAGRAM = {
+      'plan:2': '# Phases\n\n```mermaid\ngraph TD\n  A[Server] --> B[Client]\n```\n\nAfter.',
+    };
+
+    async function openDiagramPage(threads: CommentThread[] = []) {
+      const server = fakeServer({ threads, content: WITH_DIAGRAM });
+      await openPage(server);
+      // The page draws the diagram a moment after it shows the text.
+      await waitFor(() => expect(article().querySelector('svg text')).not.toBeNull());
+      return server;
+    }
+
+    it('sends the diagram index when the reader comments on a label', async () => {
+      const server = await openDiagramPage();
+
+      select('Server');
+      fireEvent.change(await screen.findByLabelText('New comment'), {
+        target: { value: 'Rename this?' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+
+      await waitFor(() => expect(server.writes).toHaveLength(1));
+      expect(server.writes[0].body).toMatchObject({
+        documentId: 'plan',
+        revision: 2,
+        anchor: { quote: 'Server', diagramIndex: 0 },
+      });
+    });
+
+    it('marks the label of the diagram that a thread names', async () => {
+      await openDiagramPage([
+        thread('t1', { anchors: [anchor({ quote: 'Server', diagramIndex: 0 })] }),
+      ]);
+
+      await waitFor(() =>
+        expect(article().querySelector('svg text[data-comment-ids="t1"]')?.textContent).toBe(
+          'Server',
+        ),
+      );
+      expect(await findCard(/Comment by Mia on "Server"/)).toBeTruthy();
+    });
+  });
+
+  it('shows only the threads anchored on the revision in view', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('old-only', { anchors: [anchor({ revision: 1, quote: 'Old words' })] }),
+        thread('both', {
+          anchors: [anchor({ revision: 1, quote: 'Old words' }), anchor({ quote: 'New words' })],
+        }),
+      ],
+    });
+    await openPage(server, '/r/r1?document=plan&revision=1');
+    await screen.findByRole('heading', { name: 'Plan' });
+    await waitFor(() =>
+      expect(screen.getAllByRole('region', { name: /Comment by Mia on "Old words"/ })).toHaveLength(
+        2,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to the latest revision' }));
+    await screen.findByRole('heading', { name: 'Phases' });
+    await waitFor(() =>
+      expect(screen.getAllByRole('region', { name: /Comment by/ })).toHaveLength(1),
+    );
+    expect(article().querySelector('[data-comment-ids="old-only"]')).toBeNull();
+  });
+
+  it('lists an orphaned thread under the document with its original quote, unhighlighted', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('gone', {
+          anchors: [
+            anchor({ revision: 1, quote: 'Old words' }),
+            anchor({ status: 'orphaned', quote: 'Old words' }),
+          ],
+        }),
+      ],
+    });
+    await openPage(server);
+    const list = await screen.findByRole('region', {
+      name: 'Comments on text that this revision no longer has',
+    });
+    expect(within(list).getByRole('region', { name: /on "Old words"/ })).toBeTruthy();
+    expect(article().querySelector('[data-comment-ids]')).toBeNull();
+    expect(
+      within(screen.getByRole('complementary', { name: 'Comments' })).queryByRole('region'),
+    ).toBeNull();
+  });
+
+  it("shows a comment's original quote, and that it moved, once its quote changed", async () => {
+    const server = fakeServer({
+      threads: [
+        thread('moved', {
+          anchors: [
+            anchor({ revision: 1, quote: 'Old words' }),
+            anchor({ status: 'moved', quote: 'New words' }),
+          ],
+        }),
+        thread('same', {
+          anchors: [
+            anchor({ revision: 1, quote: 'run the tests' }),
+            anchor({ quote: 'run the tests', suffix: ' first.' }),
+          ],
+        }),
+      ],
+    });
+    await openPage(server);
+    const moved = await findCard(/on "New words"/);
+    expect(within(moved).getByText('Old words')).toBeTruthy();
+    expect(within(moved).getByText(/Originally on/)).toBeTruthy();
+    expect(within(moved).getByText('Moved')).toBeTruthy();
+    const same = card(/on "run the tests"/);
+    expect(within(same).queryByText(/Originally on/)).toBeNull();
+    expect(within(same).queryByText('Moved')).toBeNull();
+  });
+
+  describe('Send to agent on a reply', () => {
+    async function replyBox(t: CommentThread) {
+      const server = fakeServer({ threads: [t] });
+      await openPage(server);
+      const thread = await findCard(/on "New words"/);
+      fireEvent.click(within(thread).getByRole('button', { name: 'Reply' }));
+      return {
+        server,
+        thread,
+        field: within(thread).getByLabelText('Reply'),
+        box: within(thread).getByLabelText('Send to agent') as HTMLInputElement,
+      };
+    }
+
+    it("starts ticked on a reply that directly follows the agent's message", async () => {
+      const { box } = await replyBox(thread('t1', { replies: [comment('r1', AGENT)] }));
+      expect(box.checked).toBe(true);
+    });
+
+    it('starts unticked on a reply after a person, and @agent ticks it', async () => {
+      const {
+        server,
+        thread: card,
+        field,
+        box,
+      } = await replyBox(thread('t1', { replies: [comment('r1', AGENT), comment('r2', OTHER)] }));
+      expect(box.checked).toBe(false);
+      fireEvent.change(field, { target: { value: 'What do you think, @agent?' } });
+      expect(box.checked).toBe(true);
+
+      fireEvent.click(within(card).getAllByRole('button', { name: 'Reply' }).at(-1)!);
+      await waitFor(() => expect(server.writes).toHaveLength(1));
+      expect(server.writes[0]).toEqual({
+        method: 'POST',
+        url: '/api/v1/comments/t1/replies',
+        contentType: 'application/json',
+        body: { body: 'What do you think, @agent?', sentToAgent: true },
+      });
+    });
+  });
+
+  it('offers Edit and Delete only on my own comments that nobody has replied after', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('replied', {
+          anchors: [anchor({ quote: 'run the tests', suffix: ' first.' })],
+          replies: [comment('theirs', OTHER), comment('my-last', MINE)],
+        }),
+        thread('lonely', { anchors: [anchor({ quote: 'New words' })] }),
+        thread('agents', {
+          author: AGENT,
+          anchors: [anchor({ quote: 'Then' })],
+        }),
+      ],
+    });
+    await openPage(server);
+    const replied = await findCard(/on "run the tests"/);
+    // Of three comments, only my reply at the end can change.
+    expect(within(replied).getAllByRole('button', { name: 'Edit' })).toHaveLength(1);
+    expect(within(replied).getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+    expect(within(replied).getByText('Body of my-last').parentElement!.textContent).toContain(
+      'Edit',
+    );
+    const lonely = card(/on "New words"/);
+    expect(within(lonely).getByRole('button', { name: 'Edit' })).toBeTruthy();
+    const agents = card(/on "Then"/);
+    expect(within(agents).queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(within(agents).queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+
+  it('edits and deletes my comment with JSON bodies, and reloads the threads', async () => {
+    const server = fakeServer({ threads: [thread('t1')] });
+    await openPage(server);
+    const t1 = await findCard(/on "New words"/);
+    fireEvent.click(within(t1).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(within(t1).getByLabelText('Edit comment'), {
+      target: { value: 'Better words' },
+    });
+    fireEvent.click(within(t1).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+    expect(server.writes[0]).toEqual({
+      method: 'PATCH',
+      url: '/api/v1/comments/t1',
+      contentType: 'application/json',
+      body: { body: 'Better words' },
+    });
+
+    const reads = server.commentReads();
+    fireEvent.click(within(t1).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(t1).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(server.writes).toHaveLength(2));
+    expect(server.writes[1]).toEqual({
+      method: 'DELETE',
+      url: '/api/v1/comments/t1',
+      contentType: 'application/json',
+      body: {},
+    });
+    await waitFor(() => expect(server.commentReads()).toBe(reads + 1));
+  });
+
+  it('resolves a thread, and reopens it from the resolved threads', async () => {
+    const server = fakeServer({ threads: [thread('t1')] });
+    await openPage(server);
+    const t1 = await findCard(/on "New words"/);
+    server.state.threads = [thread('t1', { state: 'resolved', resolvedBy: OTHER })];
+    fireEvent.click(within(t1).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+    expect(server.writes[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/comments/t1/resolve',
+      contentType: 'application/json',
+      body: {},
+    });
+    // A resolved thread leaves the rail and its highlight goes.
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: /on "New words"/ })).toBeNull(),
+    );
+    expect(article().querySelector('[data-comment-ids]')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show resolved (1)' }));
+    const resolved = await findCard(/on "New words"/);
+    expect(within(resolved).getByText('Resolved by Olle')).toBeTruthy();
+    fireEvent.click(within(resolved).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(server.writes).toHaveLength(2));
+    expect(server.writes[1]).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/comments/t1/reopen',
+      body: {},
+    });
+  });
+
+  it('keeps the newest comments when an older read answers last', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const a = thread('a');
+    const b = thread('b', { anchors: [anchor({ quote: 'Then' })] });
+    const server = fakeServer({
+      threads: [a, b],
+      // Read 1 loads the page. Read 2 follows the first resolve and answers last.
+      delay: (read) => (read === 2 ? gate : undefined),
+    });
+    await openPage(server);
+    const first = await findCard(/on "New words"/);
+    const second = card(/on "Then"/);
+
+    server.state.threads = [{ ...a, state: 'resolved' }, b];
+    fireEvent.click(within(first).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => expect(server.commentReads()).toBe(2));
+
+    server.state.threads = [
+      { ...a, state: 'resolved' },
+      { ...b, state: 'resolved' },
+    ];
+    fireEvent.click(within(second).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => expect(server.commentReads()).toBe(3));
+    await screen.findByRole('button', { name: 'Show resolved (2)' });
+
+    // The older answer arrives last, and it still lists thread b as open.
+    await act(async () => release());
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Show resolved (2)' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: /on "Then"/ })).toBeNull();
+  });
+
+  it('keeps the newest comments when the first read of the page answers last', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const server = fakeServer({
+      // Read 1 loads the page and answers last. Read 2 follows the new comment.
+      delay: (read) => (read === 1 ? gate : undefined),
+    });
+    await openPage(server);
+
+    select('the tests', 1);
+    fireEvent.change(await screen.findByLabelText('New comment'), { target: { value: 'Why?' } });
+    server.state.threads = [thread('t1', { anchors: [anchor({ quote: 'the tests' })] })];
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    await waitFor(() => expect(server.commentReads()).toBe(2));
+    await findCard(/on "the tests"/);
+
+    // The older answer arrives last, and it lists no threads.
+    await act(async () => release());
+    await act(async () => {});
+    expect(screen.getByRole('region', { name: /on "the tests"/ })).toBeTruthy();
+  });
+
+  it('keeps the comments of the review in view when a write for the previous review finishes', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const server = fakeServer({
+      threads: [thread('t1')],
+      holdWrite: () => gate,
+    });
+    server.state.otherThreads = [thread('t2', { anchors: [anchor({ quote: 'Then' })] })];
+    await openPage(server);
+    const first = await findCard(/on "New words"/);
+    fireEvent.click(within(first).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+
+    window.history.pushState(null, '', '/r/r2');
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await findCard(/on "Then"/);
+    expect(server.otherReads()).toBeGreaterThan(0);
+
+    // The write for r1 answers now, and the page must not reload r1's comments.
+    const reads = server.commentReads();
+    await act(async () => release());
+    await act(async () => {});
+    expect(server.commentReads()).toBe(reads);
+    expect(screen.getByRole('region', { name: /on "Then"/ })).toBeTruthy();
+  });
+
+  it("shows the server's reason when a write fails", async () => {
+    const server = fakeServer({
+      threads: [thread('t1')],
+      answer: () =>
+        Response.json(
+          { title: 'Comment has replies', detail: 'Someone replied after this comment.' },
+          { status: 409 },
+        ),
+    });
+    await openPage(server);
+    const t1 = await findCard(/on "New words"/);
+    fireEvent.click(within(t1).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(within(t1).getByLabelText('Edit comment'), { target: { value: 'Changed' } });
+    fireEvent.click(within(t1).getByRole('button', { name: 'Save' }));
+    expect((await within(t1).findByRole('alert')).textContent).toBe(
+      'Someone replied after this comment.',
+    );
+    // The draft stays, so the reader can copy it.
+    expect((within(t1).getByLabelText('Edit comment') as HTMLTextAreaElement).value).toBe(
+      'Changed',
+    );
+  });
+
+  it('counts each document’s open threads in the document list', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('a'),
+        thread('b'),
+        thread('c', { state: 'resolved' }),
+        thread('d', { documentId: 'guide', anchors: [anchor({ revision: 1, quote: 'Read' })] }),
+      ],
+    });
+    await openPage(server);
+    const list = screen.getByRole('navigation', { name: 'Documents in this review' });
+    await waitFor(() =>
+      expect(within(list).getByRole('button', { name: /plan\.md, 2 open comments/ })).toBeTruthy(),
+    );
+    expect(within(list).getByRole('button', { name: /guide\.md, 1 open comment$/ })).toBeTruthy();
+  });
+
+  it('says when a comment is over the 10 KB limit, before sending it', async () => {
+    const server = fakeServer({});
+    await openPage(server);
+    select('New words');
+    const field = await screen.findByLabelText('New comment');
+    // 5,200 characters, but 10,400 bytes of UTF-8.
+    fireEvent.change(field, { target: { value: 'é'.repeat(5200) } });
+    expect(screen.getByText(/over the 10 KB limit/)).toBeTruthy();
+    const post = screen.getByRole('button', { name: 'Comment' }) as HTMLButtonElement;
+    expect(post.disabled).toBe(true);
+    fireEvent.click(post);
+    fireEvent.change(field, { target: { value: 'é'.repeat(5000) } });
+    expect(screen.queryByText(/over the 10 KB limit/)).toBeNull();
+    expect(post.disabled).toBe(false);
+    expect(server.writes).toHaveLength(0);
+  });
+
+  it('keeps threads readable in a closed review, without forms or actions', async () => {
+    const server = fakeServer({
+      reviewState: 'closed',
+      threads: [thread('t1', { replies: [comment('r1', AGENT)] })],
+    });
+    await openPage(server);
+    const t1 = await findCard(/on "New words"/);
+    expect(within(t1).getByText('Body of t1')).toBeTruthy();
+    expect(within(t1).getByText('Body of r1')).toBeTruthy();
+    for (const name of ['Reply', 'Resolve', 'Edit', 'Delete']) {
+      expect(within(t1).queryByRole('button', { name })).toBeNull();
+    }
+    select('run the tests');
+    await act(async () => {});
+    expect(screen.queryByLabelText('New comment')).toBeNull();
+  });
+
+  it('renders a comment that holds HTML as text', async () => {
+    const body = '<img src=x onerror="alert(1)"><b>bold</b> [link](javascript:alert(1))';
+    const server = fakeServer({ threads: [thread('t1', { body })] });
+    await openPage(server);
+    const t1 = await findCard(/on "New words"/);
+    expect(within(t1).getByText(body)).toBeTruthy();
+    expect(t1.querySelector('img, b, a')).toBeNull();
+  });
+
+  it('activates the thread whose highlight the reader clicks', async () => {
+    const server = fakeServer({ threads: [thread('t1')] });
+    await openPage(server);
+    await findCard(/on "New words"/);
+    await waitFor(() =>
+      expect(article().querySelector('mark[data-comment-ids="t1"]')).not.toBeNull(),
+    );
+    fireEvent.click(article().querySelector('mark[data-comment-ids="t1"]')!);
+    expect(card(/on "New words"/).getAttribute('aria-current')).toBe('true');
+    expect(
+      article().querySelector('mark[data-comment-ids="t1"]')!.hasAttribute('data-active'),
+    ).toBe(true);
+  });
+});

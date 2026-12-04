@@ -1,4 +1,5 @@
-import type { FormatPlugin } from '@doc-review/core';
+import type { AnchorHint, FormatPlugin } from '@doc-review/core';
+import type { CommentRecord } from './comments';
 import type { User } from './user';
 
 /** The largest revision the server accepts, in UTF-8 bytes after line-ending conversion. */
@@ -64,6 +65,23 @@ export interface PublishStore {
   addRevision(revision: NewRevision): void;
   /** Append an event to the review's log, and return its sequence number. */
   appendEvent(reviewId: string, type: string, payload: object, at: string): number;
+  getComment(id: string): CommentRecord | undefined;
+  /** The ids of the document's open root comments, in the order they were written. */
+  openRootComments(documentId: string): string[];
+}
+
+/** What publishing needs from anchoring: carrying comments to a new revision. */
+export interface PublishAnchoring {
+  /**
+   * Anchor each of the given root comments on a document's new revision, with
+   * the agent's hints keyed by comment id, and store the anchors.
+   */
+  anchorAll(
+    commentIds: readonly string[],
+    documentId: string,
+    number: number,
+    hints: ReadonlyMap<string, AnchorHint>,
+  ): void;
 }
 
 export interface PublishFile extends DocumentName {
@@ -77,6 +95,12 @@ export interface PublishRequest {
   newReview: boolean;
   note?: string;
   files: PublishFile[];
+  /**
+   * The agent's re-anchoring hints, keyed by root comment id. Each id must
+   * name a root comment of the review. A hint for a resolved thread, or for a
+   * document this publish leaves unchanged, has nothing to do and is ignored.
+   */
+  anchors?: ReadonlyMap<string, AnchorHint>;
 }
 
 export interface PublishedFile extends DocumentName {
@@ -96,14 +120,21 @@ export interface PublishResult {
 
 /** Why a publish was refused. The HTTP layer turns each kind into a status. */
 export class PublishError extends Error {
-  readonly kind: 'review-not-found' | 'revision-too-large';
+  readonly kind: 'review-not-found' | 'revision-too-large' | 'unknown-comment';
   /** For `revision-too-large`, the index of the file in the request. */
   readonly fileIndex?: number;
+  /** For `unknown-comment`, the hint's comment id. */
+  readonly commentId?: string;
 
-  constructor(kind: PublishError['kind'], message: string, fileIndex?: number) {
+  constructor(
+    kind: PublishError['kind'],
+    message: string,
+    at?: { fileIndex?: number; commentId?: string },
+  ) {
     super(message);
     this.kind = kind;
-    this.fileIndex = fileIndex;
+    this.fileIndex = at?.fileIndex;
+    this.commentId = at?.commentId;
   }
 }
 
@@ -113,6 +144,7 @@ export interface PublishDependencies {
   now: () => Date;
   newId: (prefix: 'r' | 'd') => string;
   sha256: (text: string) => string;
+  anchoring: PublishAnchoring;
 }
 
 const encoder = new TextEncoder();
@@ -129,6 +161,8 @@ const encoder = new TextEncoder();
  *   gets no new revision.
  * - Publishing to a closed review reopens it, even when every file is
  *   unchanged.
+ * - Each new revision gets an anchor for every open root comment on its
+ *   document, with the agent's hints.
  *
  * The caller must pass at least one file, and no two files with the same
  * repository and path. Neither is checked here.
@@ -145,7 +179,7 @@ export function publish(
       throw new PublishError(
         'revision-too-large',
         `${file.path} in ${file.repository} is larger than ${MAX_REVISION_BYTES / 1024 / 1024} MB.`,
-        index,
+        { fileIndex: index },
       );
     }
     return { ...file, content, sha256: deps.sha256(content) };
@@ -176,6 +210,20 @@ export function publish(
       };
       store.createReview(review);
       created = true;
+    }
+
+    // Every hint must name a root comment of this review, checked before
+    // anything is stored, so a mistyped id publishes nothing.
+    const hints = request.anchors ?? new Map<string, AnchorHint>();
+    for (const commentId of hints.keys()) {
+      const comment = created ? undefined : store.getComment(commentId);
+      if (!comment || comment.reviewId !== review.id || comment.threadId !== null) {
+        throw new PublishError(
+          'unknown-comment',
+          `The review has no thread ${commentId} to give a hint for.`,
+          { commentId },
+        );
+      }
     }
 
     let reopened = false;
@@ -214,6 +262,7 @@ export function publish(
         publishedAt: at,
         note: request.note,
       });
+      deps.anchoring.anchorAll(store.openRootComments(document.id), document.id, number, hints);
       store.appendEvent(
         review.id,
         'revision.published',

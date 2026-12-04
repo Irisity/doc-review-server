@@ -2,6 +2,7 @@ import { VERSION } from '@doc-review/core/version';
 import { fileURLToPath } from 'node:url';
 import { dataDirPath } from './data-dir';
 import { CliError, UsageError } from './errors';
+import { commentsCommand, replyCommand, resolveCommand } from './comments';
 import { publishCommand } from './publish';
 import type { ConnectOptions } from './server';
 
@@ -13,6 +14,9 @@ Publishes markdown documents for review on a doc-review server.
 
 Commands:
   publish   Upload files as new revisions, and print the review's link.
+  comments  List a review's threads, with their anchors and replies.
+  reply     Reply in a thread, with text from standard input.
+  resolve   Resolve a thread.
 
 Run doc-review <command> --help for a command's options.
 
@@ -32,6 +36,9 @@ export interface Context {
 
 const COMMANDS: Record<string, (args: string[], context: Context) => Promise<number>> = {
   publish: publishCommand,
+  comments: commentsCommand,
+  reply: replyCommand,
+  resolve: resolveCommand,
 };
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {

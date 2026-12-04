@@ -38,6 +38,7 @@ export default defineConfig([
     files: [
       'packages/*/src/**/*.test.{ts,tsx}',
       'packages/*/test/**/*.ts',
+      'e2e/**/*.ts',
       'packages/*/vitest.config.ts',
       'vitest.config.ts',
       'scripts/**/*.{js,mjs,ts}',

@@ -4,11 +4,13 @@ import { groupByRepository, splitPath } from '../lib/documents';
 interface Props {
   documents: ReviewDocument[];
   currentId: string;
+  /** How many open threads each document has, by document id. */
+  openCounts?: ReadonlyMap<string, number>;
   onOpen: (documentId: string) => void;
 }
 
 /** The review's documents, grouped by repository, for the left panel. */
-export function DocumentList({ documents, currentId, onOpen }: Props) {
+export function DocumentList({ documents, currentId, openCounts, onOpen }: Props) {
   const groups = groupByRepository(documents);
   return (
     <nav aria-label="Documents in this review" className="flex flex-col text-[13px]">
@@ -21,6 +23,7 @@ export function DocumentList({ documents, currentId, onOpen }: Props) {
             {group.documents.map((document) => {
               const current = document.id === currentId;
               const { name, folder } = splitPath(document.path);
+              const open = openCounts?.get(document.id) ?? 0;
               return (
                 <li key={document.id}>
                   <button
@@ -36,6 +39,14 @@ export function DocumentList({ documents, currentId, onOpen }: Props) {
                       <span className={current ? 'font-semibold' : 'font-medium'}>{name}</span>
                       {folder && <span className="ml-1.5 text-[11px] text-muted">{folder}</span>}
                     </span>
+                    {open > 0 && (
+                      <span className="ml-auto flex-none text-[11px] text-muted">
+                        <span aria-hidden="true">{open}</span>
+                        <span className="sr-only">
+                          , {open} open {open === 1 ? 'comment' : 'comments'}
+                        </span>
+                      </span>
+                    )}
                   </button>
                 </li>
               );

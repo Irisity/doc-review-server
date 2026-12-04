@@ -78,7 +78,9 @@ const sanitizeSchema = {
   },
   attributes: {
     ...defaultSchema.attributes,
-    mark: ['className', 'dataCommentIds'],
+    // No data-comment-ids: the web client writes it on the highlights it adds
+    // after sanitizing, and a document must not fake a comment's highlight.
+    mark: ['className'],
     a: [
       ...(defaultSchema.attributes?.a || []),
       'dataMdrLocalMd',

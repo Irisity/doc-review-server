@@ -53,6 +53,12 @@ const REVIEW: Review = {
       path: 'docs/design.md',
       revisions: [{ number: 1, publishedAt: '2026-12-03T08:00:00Z' }],
     },
+    {
+      id: 'readme',
+      repository: 'org/server',
+      path: 'README',
+      revisions: [{ number: 1, publishedAt: '2026-12-03T08:00:00Z' }],
+    },
   ],
 };
 
@@ -71,7 +77,7 @@ const CONTENT: Record<string, string> = {
     '',
     'Read [the design](../../docs/design.md#rendering) first.',
     '',
-    'Also see [a file elsewhere](../../scripts/build.sh).',
+    'Also see [a file elsewhere](../../scripts/build.sh) and [the readme](../../README#usage).',
     '',
     'Jump to [the notes below](m2.md#open-questions), [a missing section](../../docs/design.md#open-questions) or [a design line](../../docs/design.md:6).',
     '',
@@ -94,6 +100,7 @@ const CONTENT: Record<string, string> = {
     '',
     'See [the build script](../scripts/build.sh).',
   ].join('\n'),
+  'readme:1': ['# Read me', '', '## Usage', '', 'Run it.'].join('\n'),
   'guide:1': [
     '# Writing',
     '',
@@ -215,11 +222,11 @@ describe('the review page', () => {
   it('steps through the documents in the order the list shows them', async () => {
     openPage('/r/r1');
     await screen.findByRole('heading', { name: 'Phases' });
-    expect(screen.getByText('Document 1 of 3')).toBeTruthy();
+    expect(screen.getByText('Document 1 of 4')).toBeTruthy();
     // The list groups org/server's documents first, so design.md follows the plan.
     fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
     expect(await screen.findByRole('heading', { name: 'Design' })).toBeTruthy();
-    expect(screen.getByText('Document 2 of 3')).toBeTruthy();
+    expect(screen.getByText('Document 2 of 4')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Previous document' }));
     expect(await screen.findByRole('heading', { name: 'Phases' })).toBeTruthy();
   });
@@ -231,6 +238,15 @@ describe('the review page', () => {
     const rendering = await screen.findByRole('heading', { name: 'Rendering' });
     expect(window.location.search).toBe('?document=design&revision=1');
     expect(scrolledTo().at(-1)).toBe(rendering);
+  });
+
+  it('opens a document of the review whose name does not end in .md', async () => {
+    openPage('/r/r1');
+    await screen.findByRole('heading', { name: 'Phases' });
+    fireEvent.click(within(article()).getByRole('link', { name: 'the readme' }));
+    const usage = await screen.findByRole('heading', { name: 'Usage' });
+    expect(window.location.search).toBe('?document=readme&revision=1');
+    expect(scrolledTo().at(-1)).toBe(usage);
   });
 
   it('scrolls to the last block at or before the line a link names', async () => {

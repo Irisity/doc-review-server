@@ -195,3 +195,38 @@ describe('tracing rendered text to the source', () => {
     expect(untraced('- a\n\n\t\tcode line', 'code line')).toBe(true);
   });
 });
+
+describe('rendered text blocks', () => {
+  const source = '# Title\n\n- one\n- two\n\n```mermaid\ngraph TD\n  A[Start] --> B\n```\n\nAfter.';
+
+  it('lists each annotated block with its source span and its rendered text, parents first', () => {
+    const text = rendered(source);
+    const list = text.blocks.find((b) =>
+      source.slice(b.span.start, b.span.end).startsWith('- one'),
+    );
+    const item = text.blocks.find((b) => source.slice(b.span.start, b.span.end) === '- two');
+    expect(list).toBeDefined();
+    expect(item).toBeDefined();
+    expect(text.text.slice(item!.start, item!.end)).toBe('two');
+    expect(text.blocks.indexOf(list!)).toBeLessThan(text.blocks.indexOf(item!));
+  });
+
+  it('lists a Mermaid diagram with its whole fenced block and the code the server renders', () => {
+    const text = rendered(source);
+    expect(text.diagrams).toHaveLength(1);
+    const [diagram] = text.diagrams;
+    expect(source.slice(diagram.span.start, diagram.span.end)).toBe(
+      '```mermaid\ngraph TD\n  A[Start] --> B\n```',
+    );
+    expect(text.text.slice(diagram.start, diagram.end)).toBe('graph TD\n  A[Start] --> B\n');
+  });
+
+  it('lists no diagram for a code block in another language', () => {
+    expect(rendered('```js\nlet a;\n```').diagrams).toEqual([]);
+  });
+
+  it('counts a byte-order mark in a diagram span, as in every other span', () => {
+    const [diagram] = rendered('﻿```mermaid\ngraph TD\n```').diagrams;
+    expect(diagram.span).toEqual({ start: 1, end: 24 });
+  });
+});

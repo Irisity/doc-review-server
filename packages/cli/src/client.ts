@@ -11,6 +11,9 @@ import { CliError } from './errors';
 /** How long one request of `doc-review publish` may wait for the server, in milliseconds. */
 export const PUBLISH_TIMEOUT_MS = 60_000;
 
+/** How long one request of the other commands may wait for the server, in milliseconds. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
 /** The answer of `GET /api/version`. */
 export interface VersionInfo {
   version: string;

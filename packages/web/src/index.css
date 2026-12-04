@@ -60,6 +60,14 @@
   --code-inline: #f1f3f5;
   --code-bg: #f6f8fa;
   --pop-shadow: 0 8px 24px rgb(31 35 40 / 0.16);
+  /* Comment highlights and cards. */
+  --mark-bg: #fff1b8;
+  --mark-bg-active: #ffe27a;
+  --mark-line: #d9a400;
+  --mark-line-active: #9a6b00;
+  --mark-ring: #9a6b00;
+  --quote-bg: #fffbeb;
+  --thread-line: #e3bf4a;
   /* Code colours from GitHub's light theme. */
   --hl-keyword: #cf222e;
   --hl-string: #0a3069;
@@ -100,6 +108,14 @@
   --code-inline: #242a33;
   --code-bg: #151a20;
   --pop-shadow: 0 12px 32px rgb(0 0 0 / 0.55);
+  /* Comment highlights and cards. */
+  --mark-bg: rgb(210 153 34 / 0.3);
+  --mark-bg-active: rgb(210 153 34 / 0.5);
+  --mark-line: #d29922;
+  --mark-line-active: #f2c76e;
+  --mark-ring: #f2c76e;
+  --quote-bg: #262114;
+  --thread-line: #8a6d1e;
   /* Code colours from GitHub's dark theme. */
   --hl-keyword: #ff7b72;
   --hl-string: #a5d6ff;
@@ -262,4 +278,40 @@ body {
   color: var(--notice-ink);
   background: var(--notice-bg);
   border-color: var(--notice-line);
+}
+
+/* Comment highlights. The page writes data-comment-ids on the highlights it
+   adds, and both sanitizers strip the attribute from the document itself. */
+.doc-prose mark[data-comment-ids] {
+  background: var(--mark-bg);
+  border-bottom: 2px solid var(--mark-line);
+  color: inherit;
+  padding: 1px 0;
+  cursor: pointer;
+}
+.doc-prose mark[data-comment-ids][data-active] {
+  background: var(--mark-bg-active);
+  border-bottom-color: var(--mark-line-active);
+}
+.doc-prose mark[data-comment-ids] mark[data-comment-ids] {
+  background: var(--mark-bg-active);
+}
+/* The selection a new comment is being written on. */
+.doc-prose mark[data-selection-mark] {
+  background: var(--accent-soft);
+  border-bottom: 2px solid var(--link);
+  color: inherit;
+  padding: 1px 0;
+}
+/* A comment on a diagram whose label the page can't find. */
+.doc-prose .diagram-comment-highlight {
+  outline: 2px solid var(--mark-line);
+  outline-offset: 2px;
+  cursor: pointer;
+}
+.doc-prose .diagram-comment-highlight[data-active] {
+  outline-color: var(--mark-line-active);
+}
+.doc-prose .mermaid-block [data-comment-ids] {
+  cursor: pointer;
 }

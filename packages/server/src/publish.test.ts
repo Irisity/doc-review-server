@@ -9,6 +9,7 @@ import {
   type PublishFile,
   type PublishRequest,
 } from './publish';
+import { Anchoring } from './anchors';
 import { Store } from './store';
 
 const author: User = { id: 'local:anna', name: 'anna' };
@@ -38,6 +39,7 @@ function run(request: Partial<PublishRequest> & { files: PublishFile[] }, user: 
       now: () => new Date(clock),
       newId: (prefix) => `${prefix}_${++ids}`,
       sha256: (text) => createHash('sha256').update(text).digest('hex'),
+      anchoring: new Anchoring(store, markdownFormat),
     },
     user,
     { newReview: false, ...request },

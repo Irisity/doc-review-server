@@ -32,9 +32,12 @@ export async function bundleAll() {
 }
 
 /**
+ * Bundle one entry file into one ES module, with paths from the repository's
+ * root. The end-to-end tests bundle their server this way.
+ *
  * @param {{ entry: string, out: string }} target
  */
-async function bundle({ entry, out }) {
+export async function bundle({ entry, out }) {
   const result = await build({
     entryPoints: [resolve(root, entry)],
     outfile: resolve(root, out),

@@ -8,6 +8,7 @@
     "./version": "./src/version.ts"
   },
   "dependencies": {
+    "approx-string-match": "2.0.3",
     "decode-named-character-reference": "1.3.0",
     "hast-util-phrasing": "3.0.1",
     "hast-util-whitespace": "3.0.0",

@@ -16,10 +16,11 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc -p packages/core && tsc -p packages/core/tsconfig.test.json && tsc -p packages/web && tsc -p packages/server && tsc -p packages/cli && tsc -p scripts",
+    "typecheck": "tsc -p packages/core && tsc -p packages/core/tsconfig.test.json && tsc -p packages/web && tsc -p packages/server && tsc -p packages/cli && tsc -p scripts && tsc -p e2e",
     "test": "vitest run",
     "build-corpus": "node scripts/build-corpus.mjs",
-    "build": "node scripts/bundle.mjs && npm run build --workspace packages/web"
+    "build": "node scripts/bundle.mjs && npm run build --workspace packages/web",
+    "test:e2e": "npm run build && playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
