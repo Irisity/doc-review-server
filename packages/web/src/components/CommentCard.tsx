@@ -25,11 +25,12 @@
  * SOFTWARE.
  */
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { CommentEntry, Me } from '../lib/api';
 import { formatRevisionTime } from '../lib/revision-time';
 import { authorName } from '../lib/comments';
 import { CommentForm } from './CommentForm';
+import { DraftsContext } from '../lib/drafts';
 
 interface Props {
   comment: CommentEntry;
@@ -49,7 +50,10 @@ interface Props {
  * HTML or links.
  */
 export function CommentCard({ comment, me, changeable, now, onEdit, onDelete }: Props) {
-  const [editing, setEditing] = useState(false);
+  const drafts = useContext(DraftsContext);
+  const editDraft = `edit:${comment.id}`;
+  // An edit the reader was writing when the page loaded another revision opens again.
+  const [editing, setEditing] = useState(() => drafts.has(editDraft));
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { author } = comment;
@@ -86,6 +90,7 @@ export function CommentCard({ comment, me, changeable, now, onEdit, onDelete }: 
             submitLabel="Save"
             initialText={comment.body}
             autoFocus
+            draftKey={editDraft}
             onSubmit={async (body) => {
               await onEdit(body);
               setEditing(false);

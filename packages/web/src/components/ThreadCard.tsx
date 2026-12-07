@@ -25,11 +25,19 @@
  * SOFTWARE.
  */
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { CommentAnchor, CommentThread, Me } from '../lib/api';
-import { authorName, canChange, originalQuote, replyGoesToAgentByDefault } from '../lib/comments';
+import { AgentProgressContext } from '../lib/agent-progress';
+import {
+  agentLine,
+  authorName,
+  canChange,
+  originalQuote,
+  replyGoesToAgentByDefault,
+} from '../lib/comments';
 import { CommentCard } from './CommentCard';
 import { CommentForm } from './CommentForm';
+import { DraftsContext } from '../lib/drafts';
 
 /** The writes a thread card makes. Each rejects with an error whose message the card shows. */
 export interface ThreadActions {
@@ -54,6 +62,13 @@ export interface ThreadCardProps {
   notFound?: boolean;
 }
 
+/** What a thread that waits for the agent says about it. */
+const AGENT_LINES = {
+  replying: 'The agent has the comment and is writing a reply.',
+  waiting: "Sent to the agent, which hasn't picked it up yet.",
+  away: "Waiting for the agent. It isn't watching this review now.",
+} as const;
+
 /** How much of the quote a card's accessible name holds. */
 const ANCHOR_LABEL_MAX = 60;
 
@@ -73,7 +88,11 @@ export function ThreadCard({
   onSelect,
   notFound = false,
 }: ThreadCardProps) {
-  const [replying, setReplying] = useState(false);
+  const drafts = useContext(DraftsContext);
+  const agent = agentLine(thread, useContext(AgentProgressContext));
+  const replyDraft = `reply:${thread.id}`;
+  // A reply the reader was writing when the page loaded another revision opens again.
+  const [replying, setReplying] = useState(() => drafts.has(replyDraft));
   const [error, setError] = useState<string | null>(null);
   const original = originalQuote(thread);
   const quote = anchor.status === 'orphaned' ? original : anchor.quote;
@@ -148,6 +167,24 @@ export function ThreadCard({
           />
         </div>
       ))}
+      {agent && (
+        <p
+          aria-live="polite"
+          className="m-0 px-3 py-2 border-t border-line-soft flex items-center gap-2 text-xs text-muted"
+        >
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full flex-none ${
+              agent === 'replying'
+                ? 'bg-primary animate-pulse'
+                : agent === 'waiting'
+                  ? 'bg-line-input'
+                  : 'bg-notice-line'
+            }`}
+          />
+          {AGENT_LINES[agent]}
+        </p>
+      )}
       {!readOnly && replying && (
         <div className="px-3 py-3 border-t border-line-soft">
           <CommentForm
@@ -155,6 +192,7 @@ export function ThreadCard({
             submitLabel="Reply"
             initialSendToAgent={replyGoesToAgentByDefault(thread)}
             autoFocus
+            draftKey={replyDraft}
             onSubmit={async (body, sentToAgent) => {
               await actions.reply(thread.id, body, sentToAgent);
               setReplying(false);

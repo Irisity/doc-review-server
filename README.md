@@ -3,7 +3,7 @@
 doc-review-server lets an author review their own markdown documents in a browser, while their
 Claude Code or Codex agent publishes each revision and answers the comments.
 [The design](docs/design.md) describes how it works. The plan for the milestone in progress is
-under `.docs/plans/`, a folder that `ls` hides because its name starts with a dot.
+under `docs/plans/`.
 
 It has two programs:
 
@@ -77,9 +77,19 @@ delete your own comment until someone replies after it. When a new revision move
 changed text, its card shows the text it was first made on. A comment whose text is gone is listed
 under the document. The document list counts each document's open threads.
 
+**Show changes** in the top bar shows what changed between two revisions. Changed words show in
+place, with removed words struck through. By default the diff starts at the revision you last
+marked as reviewed. Click **Mark as reviewed** when you finish a revision of a document, so your
+next diff starts there. The click also tells the agent. A banner says when newer revisions arrive,
+and it never replaces the text you are reading. The document list marks each document you have
+reviewed up to its latest revision, and shows "New" on one with revisions after your last review.
+
 The page updates as the review changes, such as when the agent replies. The top bar shows whether
-the agent is watching the review, and since when. Click **Update the docs** to have the agent make
-the changes it planned and publish them. A request made while no agent watches waits, and the agent
+the agent is watching the review, and since when. A thread that waits for the agent says whether
+the agent has picked up its comment and is writing a reply. Click **Update the docs** to have the
+agent make the changes it planned and publish them. The button stays off until one of the agent's
+replies plans a change that it has not published yet, and it turns off again after a click until a
+later reply plans another change. A request made while no agent watches waits, and the agent
 picks it up the next time it watches or waits on the review. **Close review**, in the top bar's ⋯ menu, closes the
 review. A closed review stays readable, but takes no comments until the agent publishes to it
 again.
@@ -122,7 +132,7 @@ These commands watch a review and work with its comments:
 | `doc-review watch <review \| file>` | Keeps running and prints one JSON line per event the agent acts on, for Claude Code's Monitor tool. It first prints the work still outstanding, such as each comment sent to the agent that the agent has not answered. It reconnects when the server restarts, and exits after the review closes. |
 | `doc-review wait [--after <seq>] [--timeout <seconds>] <review \| file>` | Prints the events the agent acts on after `--after`, one JSON line each, and exits. With no such event, it waits up to `--timeout` seconds, 600 by default, for the next one. Without `--after`, it starts from the saved cursor and first prints the outstanding work. Codex runs it in a loop. |
 | `doc-review comments [--json] <review \| file>` | Lists every thread of the review, with its state, its comments and replies, the sequence number of each comment's latest event, and where its text sits: in the latest revision for an open thread, and in the revision it was resolved on for a resolved one. In place of the review's id, it takes one of the review's files, and then uses your newest review that holds the file. It prints each comment's text on indented lines that start with `\| `, marked as reviewer text. |
-| `doc-review reply --seq <seq> [--json] <comment>` | Replies in the comment's thread, with the text it reads from standard input. `--seq` gives the sequence number of the latest event about that comment that the agent read, such as the one `comments` prints. |
+| `doc-review reply --seq <seq> [--planned-change] [--json] <comment>` | Replies in the comment's thread, with the text it reads from standard input. `--seq` gives the sequence number of the latest event about that comment that the agent read, such as the one `comments` prints. `--planned-change` marks a reply that plans a change for the next update, and turns on the author's **Update the docs** button. |
 | `doc-review resolve [--json] <comment>` | Resolves the comment's thread. |
 | `doc-review close [--json] <review \| file>` | Closes the review. A running `watch` then exits. |
 

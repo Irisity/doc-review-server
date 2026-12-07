@@ -4,6 +4,7 @@ import { sourceLines, sourceSpan } from '../source-span';
 import { HIDDEN_COMMENT_PREFIXES } from './hidden-comment-prefixes';
 import { renderMarkdownTree, type RenderOptions } from './pipeline';
 import { buildRenderedText } from './rendered-text';
+import { markdownDiffUnits } from './diff-units';
 
 /**
  * The options every revision renders with. The server and the browser must
@@ -22,7 +23,11 @@ export const MARKDOWN_RENDER_OPTIONS: Readonly<RenderOptions> = {
  */
 export function renderMarkdownRevision(source: string, context?: RenderContext): RenderedRevision {
   const { html, tree } = renderMarkdownTree(source, context?.path, MARKDOWN_RENDER_OPTIONS);
-  return { html, rendered: buildRenderedText(tree, source) };
+  return {
+    html,
+    rendered: buildRenderedText(tree, source),
+    units: markdownDiffUnits(tree, source),
+  };
 }
 
 export const markdownFormat: FormatPlugin = {

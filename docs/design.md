@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-04.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-07.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -176,7 +176,7 @@ The SQLite store has these tables:
 | `reviews` | review | id, title, owner, state (`open` or `closed`), created time |
 | `documents` | document in a review | review id, repository name, path from the repository's root, with repository and path together unique within the review |
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
-| `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered, state (`open` or `resolved`), who resolved it, times |
+| `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered and whether it plans a change, state (`open` or `resolved`), who resolved it, times |
 | `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
 | `owner_codes` | one-time code in an author's private link | review id, code, created time, time it was used |
 | `checkpoints` | reviewer and document | review id, user id, document id, revision number, time of the Mark as reviewed click |
@@ -516,14 +516,17 @@ blob, and the reader has to find the difference. The diff works in three
 steps:
 
 1. A line diff of the two revisions' source finds the changed regions. It
-   reuses md-redline's line diff in `src/lib/diff.ts`, grouped by the
-   fence-aware segmenter in `RenderedDiffView.tsx`, which never splits a code
-   fence.
+   reuses md-redline's line diff in `src/lib/diff.ts`. Each changed region
+   then grows to whole top-level blocks, as the markdown parser finds them,
+   on both sides. A region therefore never splits a code fence, a list or a
+   table.
 2. Inside each changed region, a word diff compares the rendered text of the
    old and new blocks.
-3. The client renders the new blocks once. It highlights inserted words in
+3. The client renders the new revision once. It highlights inserted words in
    place, and it shows deleted words inline, struck through, where they used
-   to be. It uses the same rendered-text highlighting as comments.
+   to be. A deletion that filled whole lines, such as a removed list item,
+   shows on its own line. The marks use the same rendered-text offsets as
+   comments.
 
 These cases fall back to marking whole blocks:
 
@@ -535,7 +538,13 @@ These cases fall back to marking whole blocks:
   line.
 
 A change that only rewraps a paragraph, and so changes only whitespace,
-shows no marks at all, because its line breaks render as spaces.
+shows no marks at all, because its line breaks render as spaces. A change
+that only alters formatting, such as making a word bold or changing a
+link's target, shows no marks either, because the rendered text stays the
+same.
+
+The diff numbers its changes in reading order. Marks with only whitespace
+between them form one change, so a replaced word counts once.
 
 On the experiment corpus, the line diff and the word diff compare like this:
 
@@ -582,10 +591,18 @@ These rules decide what a reviewer sees:
   under the author's account, so the author's name would make its replies
   read as the author's own.
 - A switch toggles between the full document and the diff, as md-redline's
-  **Show diff** menu item does.
+  **Show diff** menu item does. The page's address names the diff's older
+  revision too, so a reload or a shared link opens the same diff.
 - In the diff, the picker becomes two pickers, read as "Compare [older]
   with [newer]". The older side can't be set to a revision at or after the
-  newer side.
+  newer side. Moving the newer side to or before the older side moves the
+  older side to the revision before it.
+- The diff says how many changes it found, and buttons step to the previous
+  and next change. Two revisions with the same rendered text show no marks,
+  and the page says they read the same.
+- In the diff, a reviewer comments on the newer revision's text as in the
+  full document. A selection that takes in removed text can't start a
+  comment, because a comment quotes one revision's text.
 - **Display** sets the document's font and the page's theme. The font is
   Source Serif 4 by default, and Inter and Manrope are the other choices.
   The theme is light by default, and dark or the system's setting are the
@@ -613,10 +630,17 @@ These rules decide what a reviewer sees:
   done on any revision at or before the reviewer's checkpoint. In a diff,
   the reviewer is reading the diff's newer revision.
 - A new revision never replaces the text under a reader. The banner offers
-  to load it, and unsent comment drafts survive the switch.
+  to load it, and unsent comment drafts survive the switch. A new comment
+  started before the switch still belongs to the revision it was started
+  on.
+- The reviewer can dismiss the banner. It comes back when another revision
+  arrives or the checkpoint moves.
 - A reviewer who is looking at a diff when a new revision arrives keeps that
-  diff. The banner offers to include the new changes. Accepting keeps the
-  diff's base revision and moves its newer side to the latest revision.
+  diff. The banner offers two diffs that reach the latest revision.
+  **Include the new changes** keeps the diff's base revision and moves its
+  newer side to the latest revision. **Show only the new changes** compares
+  the diff's newer side with the latest revision, so it shows only what the
+  new revisions changed.
 
 ## Live updates
 
@@ -627,13 +651,13 @@ reconnecting browser sends
 keepalive comment every 20 seconds, because proxies and tunnels close idle
 connections.
 
-Presence and agent status describe the moment, not the review's history.
-The server sends `presence.changed` and `agent.status` events live only,
-without a sequence number, and keeps them out of the `events` table.
-`review.deleted` is live only too, because deleting a review deletes its
-events. A
-browser that connects or reconnects first receives the current presence and
-agent status, then the events it missed.
+Presence and the agent's status describe the moment, not the review's
+history. The server sends `presence.changed`, `agent.status` and
+`agent.received` events live only, without a sequence number, and keeps
+them out of the `events` table. `review.deleted` is live only too, because
+deleting a review deletes its events. A browser that connects or reconnects
+first receives the current presence, agent status and `agent.received`,
+then the events it missed.
 
 The stream carries these event types:
 
@@ -644,6 +668,7 @@ The stream carries these event types:
 - `publish.requested`, when the author clicks **Update the docs**
 - `presence.changed`
 - `agent.status`
+- `agent.received`, when the agent reads further into the review's events
 - `review.closed`, `review.reopened` and `review.deleted`
 
 The page shows who has the review open. The server counts each reviewer's
@@ -672,6 +697,26 @@ The server keeps agent status in memory only. Until the agent's first
 request after a server start, the page shows the agent as not watching since
 that start.
 
+A thread that waits for the agent also says whether the agent has its
+comment. The server records the newest sequence number that `watch` or
+`wait` has handed the agent, and sends it to browsers in an
+`agent.received` event each time it grows. The comments endpoint gives each
+open thread that waits for the agent's reply the sequence number of the
+newest event the agent has yet to answer in it, by the same rules as the
+outstanding work that `watch` prints. The card then shows one of three
+lines:
+
+- "The agent has the comment and is writing a reply", once the agent has
+  read that event.
+- "Sent to the agent, which hasn't picked it up yet", while the agent
+  watches but hasn't read it.
+- "Waiting for the agent. It isn't watching this review now", while the
+  agent doesn't watch.
+
+The line goes away when the agent replies or the thread is resolved. The
+server keeps the number in memory only, so after a server start a thread
+waits until the agent's watch reconnects or its next `wait` answers.
+
 ## The agent workflow
 
 The agent uses these `doc-review` commands. `watch` and `wait` always print
@@ -685,7 +730,7 @@ output.
 | `watch <review>` | Keeps running and prints one line per event the agent acts on, for Claude Code's Monitor tool. The lines use the event format below. |
 | `wait <review> [--after <seq>] [--timeout <seconds>]` | Prints the events the agent acts on that came after the last event the agent handled, one line each in the event format below, and exits. `--after` gives that event's sequence number, and without it the call starts from the saved cursor described below. With no new events it waits up to the timeout, 600 seconds by default, then exits with nothing printed. |
 | `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies, and the sequence number of each comment's latest event. It shows each comment's text on indented lines that start with `\| `, under a label that marks it as reviewer text, so text in a comment cannot pass for the tool's own output. A thread's anchor also shows its original quote when that differs from the current one. `--json` gives each comment's text as `reviewer_text`, and each anchor's lines as a pair of numbers, as the event format does. |
-| `reply --seq <seq> <comment>` | Posts a reply. It reads the text from standard input, so the agent never has to quote it for the shell. `--seq` gives the sequence number of the latest event for that comment that the agent read, from an event line or from `comments`, so the server knows which text the reply answered. The agent passes it because only the agent knows which lines it read: `watch` prints lines the agent may not have reached yet, and a `wait` that Codex stopped waiting on prints lines that reach no model. |
+| `reply --seq <seq> [--planned-change] <comment>` | Posts a reply. `--planned-change` marks a reply that plans a change for the next update, which turns on the author's **Update the docs** button. It reads the text from standard input, so the agent never has to quote it for the shell. `--seq` gives the sequence number of the latest event for that comment that the agent read, from an event line or from `comments`, so the server knows which text the reply answered. The agent passes it because only the agent knows which lines it read: `watch` prints lines the agent may not have reached yet, and a `wait` that Codex stopped waiting on prints lines that reach no model. |
 | `resolve <comment>` | Resolves a thread. |
 | `close <review>` | Closes the review, which then stays readable but takes no comments, as described below. `watch` then exits. On a closed review, `watch` and `wait` stop with an error. |
 | `delete <review>` | Comes with milestone 3. Deletes the review with all its documents, revisions, comments, checkpoints and events, as described below. `watch` then exits. |
@@ -879,7 +924,9 @@ between reviewers never wake the author's session:
 
 They leave out `presence.changed` and `agent.status`, which only the page
 shows. They also leave out `revision.published` and `review.reopened`,
-because the agent's own publish causes them.
+because the agent's own publish causes them. A `review.closed` that a later
+publish undid is left out too. An agent that resumes from before the close
+then keeps watching the reopened review.
 
 ### Event format
 
@@ -907,8 +954,9 @@ exception noted under `seq`:
 - `review` is the review id.
 
 The browser's event stream uses the same format. Its `presence.changed`,
-`agent.status` and `review.deleted` events have no `seq`, because the
-server sends them live only.
+`agent.status`, `agent.received` and `review.deleted` events have no
+`seq`, because the server sends them live only. An `agent.received` event
+gives the newest sequence number the agent has read in its `upTo` field.
 
 Comment events add these fields:
 
@@ -932,8 +980,16 @@ Comment events add these fields:
 A reply has no anchor of its own, so its event carries the `lines`,
 `anchor` and `quote` of its thread's root comment.
 
-Other event types add the fields they need, such as the revision number of a
-`revision.reviewed` event.
+A `revision.reviewed` event adds these fields:
+
+- `repository`, `document` and `documentId` name the document, as for a
+  comment event.
+- `revision` is the revision the reviewer marked as reviewed.
+- `by` gives the reviewer, in the same form as `author`.
+- `openThreads` counts the reviewer's own open threads on the document when
+  they clicked.
+
+Other event types add the fields they need.
 
 ### Claude Code
 
@@ -1030,20 +1086,21 @@ revisions.
 The tool and the web client reach the server through the endpoints below,
 which the server serves today. The features still to come bring their own
 endpoints, and each joins this table in the change that builds it. Those
-features are checkpoints in milestone 2, `doc-review delete` in milestone 3,
-and the owner's private link and `doc-review login` with their providers.
+features are `doc-review delete` in milestone 3, and the owner's private
+link and `doc-review login` with their providers.
 
 | Endpoint | Who calls it | What it does |
 | --- | --- | --- |
 | `GET /api/version` | the tool, once per command | Returns the server's version and the oldest tool version it supports, such as `{"version": "0.1.0", "clientVersions": {"min": "0.1.0"}}`. A request with a `Doc-Review-Nonce` header also gets a `tokenProof` field, the lowercase hex HMAC-SHA256 of the header's value, keyed with the agent token. The server leaves `tokenProof` out when the nonce is empty or longer than 256 characters. A request without the header gets the answer above, unchanged. |
 | `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "title"?, "note"?, "anchors"?, "files": [{"repository", "path", "content"}]}`. `title` carries `--title`, of at most 200 characters. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
-| `GET /api/v1/reviews/{id}` | the web client and the tool | Returns the review's title, state and owner, and its documents, each with its list of revisions. The page compares the owner's id with the reader's own to decide whether it is an owner browser. |
+| `GET /api/v1/reviews/{id}` | the web client and the tool | Returns the review's title, state and owner, and its documents, each with its list of revisions. For a signed-in reader, each document on which the reader has a checkpoint also gives it as `checkpoint`, with its revision and time. After the author's first **Update the docs**, `updateRequestedAt` gives the time of the latest `publish.requested` event. The page compares the owner's id with the reader's own to decide whether it is an owner browser. |
 | `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. |
+| `POST /api/v1/reviews/{id}/documents/{document}/checkpoint` | the web client | Marks a revision of the document as reviewed for the signed-in reader, as **Mark as reviewed** does. The body is `{"revision"}`. The answer gives the document's id and the reader's checkpoint, with its revision and time. A checkpoint only moves forward, so a revision at or before the checkpoint changes nothing and sends no event. Otherwise the server sends a `revision.reviewed` event. A revision the document doesn't have gets 400 naming `revision`. A closed review gets 409, and the agent token gets 403. |
 | `GET /api/v1/me` | the web client | Returns the signed-in user's id and name, so the page offers editing and deleting only on the user's own comments. |
 | `GET /api/v1/reviews?repository=<name>&path=<path>` | the tool | Lists the caller's reviews that hold the document, newest first, so a command can take one of a review's files in place of its id. One document sits in few reviews, so the list is not paged. |
-| `GET /api/v1/reviews/{id}/comments` | the web client and the tool | Returns every thread of the review. Each thread gives its root comment, its state and who resolved it, its replies, and its anchor on each revision with the quote, context, offsets, lines, diagram index and status. Each comment carries the sequence number of its latest event. The page lays out every thread at once, so the list is not paged. |
+| `GET /api/v1/reviews/{id}/comments` | the web client and the tool | Returns every thread of the review. Each thread gives its root comment, its state and who resolved it, its replies, and its anchor on each revision with the quote, context, offsets, lines, diagram index and status. Each comment carries the sequence number of its latest event, and an agent reply that plans a change carries `"plannedChange": true`. An open thread that waits for the agent's reply gives `awaitingAgent`, the sequence number of the newest event in it that the agent has yet to answer. The page lays out every thread at once, so the list is not paged. |
 | `POST /api/v1/reviews/{id}/comments` | the web client | Starts a thread. The body is `{"documentId", "revision", "body", "sentToAgent", "anchor": {"quote", "prefix", "suffix", "offset", "diagramIndex"?}}`, with at most 200 characters of context on each side. The server places the anchor on its own rendered text, as described under [Anchoring](#anchoring), carries it to the latest revision, and answers 201 with the comment's id. The agent token gets 403, because the agent only replies. |
-| `POST /api/v1/comments/{id}/replies` | the web client and the tool | Replies in the comment's thread. A person sends `{"body", "sentToAgent"}`. The agent sends `{"body", "seq"}`, where `seq` names the event about the thread that the reply answers. The agent's replies never go to the agent. |
+| `POST /api/v1/comments/{id}/replies` | the web client and the tool | Replies in the comment's thread. A person sends `{"body", "sentToAgent"}`. The agent sends `{"body", "seq", "plannedChange"?}`, where `seq` names the event about the thread that the reply answers, and `plannedChange: true` marks a reply that plans a change for the next update. A person who sends `plannedChange` gets 400 naming it. The agent's replies never go to the agent. |
 | `PATCH /api/v1/comments/{id}` | the web client | Changes a comment's text, with the body `{"body"}`. Only the comment's writer can, and only until someone replies after it. |
 | `DELETE /api/v1/comments/{id}` | the web client | Deletes a comment, under the same rules as an edit, and answers 204. |
 | `POST /api/v1/comments/{id}/resolve` | the web client and the tool | Resolves the comment's thread. Resolving a resolved thread changes nothing. |
@@ -1272,6 +1329,12 @@ An owner browser gets these extras:
 - An **Update the docs** button. Only the author sees it, and it applies
   to the whole review. It sends a `publish.requested` event, and the agent
   makes the changes it planned and publishes each document that changed.
+  The button stays off until a reply of the agent plans a change that it
+  hasn't published yet. The agent marks such a reply with
+  `reply --planned-change`, and a revision of the thread's document
+  published after the reply counts as the change. A click asks for every
+  change planned so far, so the button turns off again until a later reply
+  plans another change.
   The server can't publish by itself, because it never reads the
   repository. A notice says the request went out, and it goes away once
   the first new revision arrives.
@@ -1478,7 +1541,7 @@ are relative to md-redline's repository at commit `250bd6a`.
 | Finding quotes | `findMatchRange` in `src/components/MarkdownViewer.tsx` | Copy its whitespace search, collect every match in place of the first, and pick by context. The formatting tier reads the quote as markdown with the server's pipeline |
 | Highlighting | `wrapText` and `createWrapTextIndex` in `src/components/MarkdownViewer.tsx`, `src/lib/mermaid-highlights.ts` | Extract into a thinner viewer, and add the whole-diagram highlight for a label it can't find |
 | Comment UI | `src/components/CommentCard.tsx`, `src/components/ThreadCard.tsx`, `src/components/CommentForm.tsx`, `src/components/CommentsRail.tsx`, `src/lib/margin-layout.ts`, `src/hooks/useMarginLayout.ts` | Adapt to the server's comment API and per-author permissions |
-| Diff | `src/lib/diff.ts`, `src/components/RenderedDiffView.tsx` | Copy the line diff, which also carries anchors through unchanged source. Adapt the view: add word-level marking inside changed blocks, and feed it from checkpoint revisions |
+| Diff | `src/lib/diff.ts` | Copy the line diff, which also carries anchors through unchanged source. Write the view anew, with word-level marking inside changed blocks, fed from checkpoint revisions |
 | Server safety | Host, `Sec-Fetch-Site` and JSON body checks in `server/index.ts` | Copy, and extend the JSON body check to every method that changes state |
 | Long-poll pattern | `/wait` in `server/routes/review-sessions.ts` | Reference for `doc-review wait` |
 

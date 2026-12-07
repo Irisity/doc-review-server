@@ -77,6 +77,32 @@ describe('resolveSelection', () => {
     expect(resolveSelection(container)).toBeNull();
   });
 
+  it('returns null when the selection takes in removed text of a diff', () => {
+    document.body.innerHTML =
+      '<div id="root"><p>Alpha <del data-diff-removed="">old </del>beta gamma.</p></div>';
+    const container = document.getElementById('root')!;
+    const paragraph = container.querySelector('p')!;
+    const range = document.createRange();
+    range.setStart(paragraph.firstChild!, 0);
+    range.setEnd(paragraph.lastChild!, 4);
+    mockSelection({ text: 'Alpha old beta', range });
+
+    expect(resolveSelection(container)).toBeNull();
+  });
+
+  it('resolves a selection beside removed text of a diff', () => {
+    document.body.innerHTML =
+      '<div id="root"><p>Alpha <del data-diff-removed="">old </del>beta gamma.</p></div>';
+    const container = document.getElementById('root')!;
+    const after = container.querySelector('p')!.lastChild!;
+    const range = document.createRange();
+    range.setStart(after, 0);
+    range.setEnd(after, 10);
+    mockSelection({ text: 'beta gamma', range });
+
+    expect(resolveSelection(container)).toMatchObject({ text: 'beta gamma', offset: 6 });
+  });
+
   it('clamps the start to real text when the first block has none', () => {
     // getVisibleTextOffset walks text nodes and returns the container's total
     // length when it never meets the node it was given, so clamping to

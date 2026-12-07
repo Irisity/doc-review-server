@@ -76,6 +76,16 @@ export function agentActsOn(event: EventRecord, sentThreads: ReadonlySet<string>
   }
 }
 
+/**
+ * `events` without each `review.closed` that a later `review.reopened` among
+ * them undid. An agent that resumes from before a close then keeps watching
+ * the review that a publish reopened since.
+ */
+export function withoutUndoneCloses(events: readonly EventRecord[]): EventRecord[] {
+  const lastReopen = events.findLast((event) => event.type === 'review.reopened')?.seq ?? 0;
+  return events.filter((event) => event.type !== 'review.closed' || event.seq > lastReopen);
+}
+
 /** What `outstandingWork` reads about a review. */
 export interface ReviewHistory {
   /** Every comment and reply of the review that still exists. */
@@ -218,4 +228,29 @@ export function mergeEvents(
   for (const event of newer) bySeq.set(event.seq, event);
   for (const event of outstanding) bySeq.set(event.seq, event);
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * The open threads that wait for the agent's reply, each with the sequence
+ * number of the newest event the agent has yet to answer in it. They are the
+ * threads whose comments `outstandingWork` would give the agent. The page
+ * compares each number with how far the agent has read, to say whether the
+ * agent has the comment yet.
+ */
+export function threadsAwaitingAgent(
+  comments: readonly CommentRecord[],
+  events: readonly EventRecord[],
+): Map<string, number> {
+  const work = outstandingWork({
+    comments,
+    events,
+    currentPayload: (comment) => ({ thread: comment.threadId ?? comment.id }),
+  });
+  const awaiting = new Map<string, number>();
+  for (const event of work) {
+    if (event.type !== 'comment.created' && event.type !== 'comment.updated') continue;
+    const thread = event.payload.thread as string;
+    awaiting.set(thread, Math.max(awaiting.get(thread) ?? 0, event.seq));
+  }
+  return awaiting;
 }

@@ -79,7 +79,6 @@ checkpoint, anchor and source span. This plan adds one term:
   | `src/components/CommentCard.tsx` | 1,086 | The comment card |
   | `src/components/CommentForm.tsx` | 837 | The comment form |
   | `src/hooks/useSelection.ts` | 516 | Selection capture |
-  | `src/components/RenderedDiffView.tsx` | 482 | The fence-aware diff segmenter |
   | `src/lib/diff.ts` | 258 | The line diff |
   | `server/index.ts` | 1,960 | The Host, `Sec-Fetch-Site` and JSON body checks |
   | `server/routes/review-sessions.ts` | 1,648 | The `/wait` long-poll pattern, as a reference |
@@ -477,6 +476,20 @@ can't swap.
    planned changes are waiting, and when it publishes nothing because of the click. At the end,
    milestone 2 is complete.
 
+   Phase 5 is done. On 2026-12-07, the author ran the Claude Code review on `AGENTS.md`, and it
+   passed. The agent told the author who finished which revision, how many threads were still open
+   and whether planned changes waited, and it published nothing because of the click. The review
+   also led to these changes:
+   - The banner offers a second option, **Show only the new changes**.
+   - The diff switch and **Mark as reviewed** keep their places in the top bar.
+   - The page scrolls smoothly from one change to the next.
+   - A thread that waits for the agent says whether the agent has picked up its comment.
+   - **Update the docs** stays off until a reply plans a change, and a click turns it off again.
+     The agent marks such a reply with `reply --planned-change`.
+   - `watch` and `wait` skip a close that a later publish undid.
+
+   The plans also moved to `docs/plans/`, and the page got a tab icon.
+
 Two more ordering constraints hold. Source mapping in phase 1 comes before anchoring in phase 3. The
 events table exists from phase 2, so every later change writes events from the start.
 
@@ -488,7 +501,7 @@ tests in phase 2, and the end-to-end tests in phase 3. The end-to-end tests then
 later phase, and phase 5 adds the diff to their run.
 
 - **Carried-over tests.** md-redline's tests for the pipeline, selection, visible text,
-  highlighting, margin layout and diff come along with their code in phases 1, 3 and 5, with the
+  highlighting, margin layout and line diff come along with their code in phases 1 and 3, with the
   marker cases removed.
 - **Text parity.** It runs from phase 1 on the committed documents, and on the corpus when
   present. The browser side runs in headless Chromium. Phase 2 turned code highlighting on in it.

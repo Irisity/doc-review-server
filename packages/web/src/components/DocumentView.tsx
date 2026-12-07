@@ -7,8 +7,15 @@ import {
   type SelectionHighlight,
 } from '../lib/comment-highlights';
 import { markDiagram } from '../lib/diagrams';
+import {
+  DIFF_CHANGE_ATTRIBUTE,
+  paintDiffBlocks,
+  paintDiffText,
+  type PageDiff,
+} from '../lib/diff-marks';
 import { assignHeadingIds } from '../lib/heading-slugs';
 import { lineStartOffset } from '../lib/render-revision';
+import { DIFF_REMOVED_ATTRIBUTE } from '../lib/visible-text';
 import type { TocHeading } from './TableOfContents';
 
 /** Where to scroll once a revision is on the page. */
@@ -17,6 +24,8 @@ export interface ScrollTarget {
   fragment?: string;
   /** A source line, counted from 1, from a link such as `plan.md:12`. */
   line?: number;
+  /** A change of the diff in view, counted from 0. */
+  change?: number;
 }
 
 /** A click on a link to a file in the same repository. */
@@ -52,6 +61,8 @@ interface Props {
   onHighlightClick?: (threadId: string) => void;
   /** Runs after each repaint, with the threads whose quote the page could not find. */
   onPainted?: (unpainted: ReadonlySet<string>) => void;
+  /** The diff to mark on this revision, which is its newer side, or null to show it in full. */
+  diff?: PageDiff | null;
 }
 
 const NO_HIGHLIGHTS: readonly Highlight[] = [];
@@ -74,6 +85,7 @@ export const DocumentView = memo(function DocumentView({
   activeThreadId = null,
   onHighlightClick,
   onPainted,
+  diff = null,
 }: Props) {
   const ownRef = useRef<HTMLElement>(null);
   const containerRef = articleRef ?? ownRef;
@@ -109,6 +121,8 @@ export const DocumentView = memo(function DocumentView({
     renderedHtml.current = html;
     container.innerHTML = html;
     assignHeadingIds(container);
+    // The diff's offsets count the revision's text, which a drawn diagram changes.
+    if (diff) paintDiffText(container, diff);
     // Every Mermaid code block counts toward a diagram's index, drawn or not,
     // because the server counts them all in source order.
     const diagramElements: HTMLElement[] = [];
@@ -132,28 +146,35 @@ export const DocumentView = memo(function DocumentView({
       markDiagram(element, diagramElements.length);
       diagramElements.push(element);
     }
+    // Removed blocks go in last, so they count toward neither the diagrams nor the outline.
+    if (diff) paintDiffBlocks(container, diff);
     onPainted?.(paintHighlights(container, highlights, diagramElements, selection));
     onHeadings(
-      Array.from(container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')).map((h) => ({
-        id: h.id,
-        text: h.textContent ?? '',
-        level: Number(h.tagName.slice(1)),
-      })),
+      Array.from(container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
+        .filter((h) => !h.closest(`[${DIFF_REMOVED_ATTRIBUTE}]`))
+        .map((h) => ({
+          id: h.id,
+          text: h.textContent ?? '',
+          level: Number(h.tagName.slice(1)),
+        })),
     );
     // A diagram replaces a code block of another height, so the target the
     // page scrolled to moves. When the diagrams arrive, scroll to it again,
     // unless the reader has scrolled since.
     if (!htmlChanged && scrolledTo.current) {
-      findTarget(container, source, scrolledTo.current)?.scrollIntoView?.({ block: 'start' });
+      findTarget(container, source, scrolledTo.current)?.scrollIntoView?.({
+        block: 'start',
+        behavior: scrollBehavior(scrolledTo.current),
+      });
     }
-  }, [html, source, diagrams, onHeadings, highlights, selection, onPainted, containerRef]);
+  }, [html, source, diagrams, onHeadings, highlights, selection, onPainted, containerRef, diff]);
 
   // The active thread's highlights get `data-active`, without a repaint.
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     showActiveThread(container, activeThreadId);
-  }, [html, diagrams, highlights, selection, activeThreadId, containerRef]);
+  }, [html, diagrams, highlights, selection, activeThreadId, containerRef, diff]);
 
   // Scroll to the target, or to the top when the revision has none, once per
   // revision shown. The same revision scrolls again only for a new link to a
@@ -166,7 +187,7 @@ export const DocumentView = memo(function DocumentView({
     if (!htmlChanged && !scrollTarget) return;
     const target = scrollTarget && findTarget(container, source, scrollTarget);
     if (target) {
-      target.scrollIntoView?.({ block: 'start' });
+      target.scrollIntoView?.({ block: 'start', behavior: scrollBehavior(scrollTarget) });
       scrolledTo.current = scrollTarget;
     } else if (htmlChanged) {
       window.scrollTo?.({ top: 0 });
@@ -215,6 +236,9 @@ export const DocumentView = memo(function DocumentView({
 
 /** The element a scroll target names in the shown revision, or null. */
 function findTarget(container: HTMLElement, source: string, target: ScrollTarget): Element | null {
+  if (target.change !== undefined) {
+    return container.querySelector(`[${DIFF_CHANGE_ATTRIBUTE}="${target.change}"]`);
+  }
   if (target.fragment) {
     let id = target.fragment;
     try {
@@ -234,4 +258,16 @@ function findTarget(container: HTMLElement, source: string, target: ScrollTarget
     return best;
   }
   return null;
+}
+
+/**
+ * A step to a change of the diff scrolls smoothly, as md-redline's diff does,
+ * so the reader sees which way the document moved. Other targets, such as a
+ * link to a heading, jump. A reader who asks the system for less motion gets
+ * a jump every time.
+ */
+function scrollBehavior(target: ScrollTarget): ScrollBehavior {
+  if (target.change === undefined) return 'auto';
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  return reduced ? 'auto' : 'smooth';
 }

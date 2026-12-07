@@ -78,6 +78,12 @@
   --hl-tag: #116329;
   --hl-deletion-bg: #ffebe9;
   --hl-addition-bg: #dafbe1;
+  /* The marks of a diff. */
+  --diff-ins-bg: #ccf2d6;
+  --diff-ins-line: #1a7f37;
+  --diff-del-bg: #ffdcd7;
+  --diff-del-ink: #82071e;
+  --diff-del-line: #cf222e;
 }
 
 .dark {
@@ -126,6 +132,12 @@
   --hl-tag: #7ee787;
   --hl-deletion-bg: #490202;
   --hl-addition-bg: #04260f;
+  /* The marks of a diff. */
+  --diff-ins-bg: rgb(46 160 67 / 0.3);
+  --diff-ins-line: #3fb950;
+  --diff-del-bg: rgb(248 81 73 / 0.25);
+  --diff-del-ink: #ffa198;
+  --diff-del-line: #f85149;
 }
 
 /* The document's font, which the reader picks in the Display menu. */
@@ -314,4 +326,50 @@ body {
 }
 .doc-prose .mermaid-block [data-comment-ids] {
   cursor: pointer;
+}
+
+/* The marks of a diff. The page writes the data-diff-* attributes, and both
+   sanitizers strip them from the document itself. */
+.doc-prose ins[data-diff-change] {
+  background: var(--diff-ins-bg);
+  color: inherit;
+  text-decoration: none;
+  border-radius: 2px;
+}
+.doc-prose del[data-diff-removed] {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-ink);
+  text-decoration: line-through;
+  border-radius: 2px;
+}
+/* Removed text that filled whole lines shows on its own line. */
+.doc-prose del[data-diff-removed='line'] {
+  display: block;
+  width: fit-content;
+}
+/* An added block keeps its own layout, such as a list's indent, so its bar
+   sits in the margin beside it. */
+.doc-prose [data-diff-added] {
+  position: relative;
+  background: var(--diff-ins-bg);
+}
+.doc-prose [data-diff-added]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.75rem;
+  width: 0.25rem;
+  background: var(--diff-ins-line);
+}
+.doc-prose [data-diff-removed='block'] {
+  margin-left: -0.5rem;
+  padding: 0.05rem 0.5rem;
+  border-left: 0.25rem solid var(--diff-del-line);
+  background: var(--diff-del-bg);
+  color: var(--diff-del-ink);
+  text-decoration: line-through;
+}
+.doc-prose [data-diff-change] {
+  scroll-margin-top: 7rem;
 }

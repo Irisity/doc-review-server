@@ -27,13 +27,13 @@ import {
   type NewRootComment,
 } from './comments';
 import { addEventRoutes, EventHub } from './event-routes';
-import { liveEventView } from './events';
+import { liveEventView, threadsAwaitingAgent } from './events';
 import { randomId } from './ids';
 import { problem, type InvalidParam } from './problem';
 import type { SignInProvider } from './provider';
 import type { User } from './user';
 import { publish, PublishError, type PublishFile, type PublishRequest } from './publish';
-import { closeReview, requestPublish, ReviewError } from './reviews';
+import { closeReview, markReviewed, requestPublish, ReviewError } from './reviews';
 import type { Store } from './store';
 
 /** The oldest `doc-review` tool this server supports. */
@@ -178,6 +178,8 @@ export function createApp(options: AppOptions): Hono {
     now,
     onChange: (reviewId, status) =>
       hub.live(reviewId, liveEventView(reviewId, 'agent.status', { ...status })),
+    onReceived: (reviewId, upTo) =>
+      hub.live(reviewId, liveEventView(reviewId, 'agent.received', { upTo })),
   });
 
   /**
@@ -290,9 +292,12 @@ export function createApp(options: AppOptions): Hono {
   });
 
   app.get('/api/v1/reviews/:id', (c) => {
-    if (!reader(c)) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    const user = reader(c);
+    if (!user) return problem(c, 401, 'Sign-in required', 'The request names no user.');
     const review = store.getReview(c.req.param('id'));
     if (!review) return reviewNotFound(c);
+    const checkpoints = store.checkpointsOf(review.id, user.id);
+    const updateRequestedAt = store.lastEventAt(review.id, 'publish.requested');
     return c.json({
       id: review.id,
       title: review.title,
@@ -300,11 +305,13 @@ export function createApp(options: AppOptions): Hono {
       owner: { id: review.owner, name: store.userName(review.owner) ?? review.owner },
       createdAt: review.createdAt,
       url: reviewUrl(review.id),
+      ...(updateRequestedAt !== undefined && { updateRequestedAt }),
       documents: store.listDocuments(review.id).map((document) => ({
         id: document.id,
         repository: document.repository,
         path: document.path,
         revisions: document.revisions,
+        ...(checkpoints.has(document.id) && { checkpoint: checkpoints.get(document.id) }),
       })),
     });
   });
@@ -371,6 +378,7 @@ export function createApp(options: AppOptions): Hono {
     const anchors = store.anchorsOfReview(review.id);
     const latestSeqs = store.latestCommentEvents(review.id);
     const resolverKinds = store.resolverKinds(review.id);
+    const awaiting = threadsAwaitingAgent(all, store.eventsAfter(review.id, 0));
     const names = new Map<string, string>();
     const name = (id: string) => {
       if (!names.has(id)) names.set(id, store.userName(id) ?? id);
@@ -382,6 +390,7 @@ export function createApp(options: AppOptions): Hono {
       body: comment.body,
       sentToAgent: comment.sentToAgent,
       ...(comment.answersSeq !== null && { answersSeq: comment.answersSeq }),
+      ...(comment.plannedChange && { plannedChange: true }),
       createdAt: comment.createdAt,
       updatedAt: comment.updatedAt,
       ...(latestSeqs.has(comment.id) && { latestSeq: latestSeqs.get(comment.id) }),
@@ -405,6 +414,7 @@ export function createApp(options: AppOptions): Hono {
               kind: resolverKinds.get(root.id) ?? 'human',
             },
           }),
+          ...(awaiting.has(root.id) && { awaitingAgent: awaiting.get(root.id) }),
           anchors: (anchors.get(root.id) ?? []).map(anchorView),
           replies: (replies.get(root.id) ?? []).map(view),
         })),
@@ -518,11 +528,16 @@ export function createApp(options: AppOptions): Hono {
       if (!(error instanceof ReviewError)) throw error;
       switch (error.kind) {
         case 'review-not-found':
+        case 'document-not-found':
           return problem(c, 404, 'Not found', error.message);
         case 'forbidden':
           return problem(c, 403, 'Not allowed', error.message);
         case 'review-closed':
           return problem(c, 409, 'Review closed', error.message);
+        case 'invalid':
+          return problem(c, 400, 'Invalid request', error.message, [
+            { name: error.param ?? 'body', reason: error.message },
+          ]);
       }
     }
   }
@@ -540,6 +555,31 @@ export function createApp(options: AppOptions): Hono {
       return c.body(null, 202);
     }),
   );
+
+  // Mark as reviewed: moves the reader's checkpoint on the document forward.
+  app.post('/api/v1/reviews/:id/documents/:documentId/checkpoint', async (c) => {
+    if (!actor(c)) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    const parsed = await jsonBody(c);
+    if ('error' in parsed) return parsed.error;
+    const { body } = parsed;
+    if (!isObject(body) || !isCount(body.revision, 1)) {
+      return problem(c, 400, 'Invalid request', 'The request has invalid parameters.', [
+        { name: 'revision', reason: 'Must be the number of the revision the reader reviewed.' },
+      ]);
+    }
+    const revision = body.revision;
+    return reviewChange(c, (who) => {
+      const checkpoint = markReviewed(
+        store,
+        who,
+        c.req.param('id'),
+        c.req.param('documentId'),
+        revision,
+        now(),
+      );
+      return c.json({ documentId: c.req.param('documentId'), ...checkpoint });
+    });
+  });
 
   addEventRoutes(app, { store, hub, agentStatus, agent, reader, keepaliveMs: options.keepaliveMs });
 
@@ -685,7 +725,7 @@ export function parseReply(
 ): { reply: NewReply } | { invalid: InvalidParam[] } {
   if (!isObject(body)) return { invalid: [{ name: 'body', reason: 'Must be a JSON object.' }] };
   const invalid: InvalidParam[] = [];
-  const { body: text, sentToAgent, seq } = body;
+  const { body: text, sentToAgent, seq, plannedChange } = body;
   if (typeof text !== 'string') invalid.push({ name: 'body', reason: 'Must be the reply text.' });
   if (kind === 'human' && typeof sentToAgent !== 'boolean') {
     invalid.push({ name: 'sentToAgent', reason: 'Must be true or false.' });
@@ -696,12 +736,19 @@ export function parseReply(
   if (seq !== undefined && !isCount(seq, 1)) {
     invalid.push({ name: 'seq', reason: 'Must be the sequence number of an event.' });
   }
+  if (kind === 'human' && plannedChange !== undefined) {
+    invalid.push({ name: 'plannedChange', reason: 'Only the agent plans changes.' });
+  }
+  if (kind === 'agent' && plannedChange !== undefined && typeof plannedChange !== 'boolean') {
+    invalid.push({ name: 'plannedChange', reason: 'Must be true or false.' });
+  }
   if (invalid.length > 0) return { invalid };
   return {
     reply: {
       body: text as string,
       sentToAgent: sentToAgent === true,
       ...(seq !== undefined && { seq: seq as number }),
+      ...(plannedChange === true && { plannedChange: true }),
     },
   };
 }

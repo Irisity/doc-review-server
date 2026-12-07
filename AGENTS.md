@@ -25,7 +25,7 @@ When a section points you to a doc for the task you are about to do, read it bef
 ## Repository structure
 - `docs/design.md` is the design of doc-review-server. It owns the behavior of the server, the
   web client, the `doc-review` tool and its skill.
-- `.docs/plans/` holds the plan for each milestone, written when the milestone starts. A plan
+- `docs/plans/` holds the plan for each milestone, written when the milestone starts. A plan
   decides how to build what the design describes. When a plan and the design disagree, the design
   holds, and the plan gets fixed.
 
@@ -34,8 +34,9 @@ Before writing a document, a plan, a commit message, a PR description, a code or
 log message or UI text, read and follow `deps/rnd-workflow/docs/writing.md`.
 
 ## Planning
-Before writing or revising a plan document under `.docs/plans/`, read and follow
-`deps/rnd-workflow/docs/planning.md`.
+This repository keeps its plans in `docs/plans/`, so `docs/` holds every document. Where the shared
+guides say `.docs/plans/`, read `docs/plans/`. Before writing or revising a plan document, read and
+follow `deps/rnd-workflow/docs/planning.md`.
 
 ## Changing the design
 When a change alters behavior that `docs/design.md` describes, update the design in the same

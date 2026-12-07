@@ -45,6 +45,24 @@ function thread(id: string): CommentThread {
   };
 }
 
+/** A thread whose agent reply plans a change that the agent has not published yet. */
+function plannedThread(id: string): CommentThread {
+  return {
+    ...thread(id),
+    replies: [
+      {
+        id: `${id}-reply`,
+        author: { ...AUTHOR, kind: 'agent' },
+        body: 'valid-change: I will reword it. The change lands at the next update.',
+        sentToAgent: false,
+        plannedChange: true,
+        createdAt: '2026-12-03T11:05:00Z',
+        updatedAt: '2026-12-03T11:05:00Z',
+      },
+    ],
+  };
+}
+
 /**
  * A server whose review and comments the test can change between reads. It
  * answers a write with `answerWrite`, which closes the review by default.
@@ -91,6 +109,38 @@ async function openPage(server: ReturnType<typeof fakeServer>, path = '/r/r1') {
 }
 
 describe('live updates on the review page', () => {
+  it('says on a thread whether the agent has picked up its comment', async () => {
+    const server = fakeServer();
+    server.state.threads = [{ ...thread('t1'), awaitingAgent: 5 }];
+    const stream = await openPage(server);
+    const card = await screen.findByRole('region', { name: /on "New words"/ });
+    const since = new Date().toISOString();
+
+    stream.send({ v: 1, type: 'agent.status', review: 'r1', watching: false, since });
+    stream.send({ v: 1, type: 'agent.received', review: 'r1', upTo: 4 });
+    expect(card.textContent).toContain("Waiting for the agent. It isn't watching this review now.");
+
+    stream.send({ v: 1, type: 'agent.status', review: 'r1', watching: true, since });
+    expect(card.textContent).toContain("Sent to the agent, which hasn't picked it up yet.");
+
+    stream.send({ v: 1, type: 'agent.received', review: 'r1', upTo: 5 });
+    expect(card.textContent).toContain('The agent has the comment and is writing a reply.');
+  });
+
+  it('says nothing about the agent on a thread that waits for nothing', async () => {
+    const server = fakeServer();
+    server.state.threads = [thread('t1')];
+    const stream = await openPage(server);
+    const card = await screen.findByRole('region', { name: /on "New words"/ });
+
+    stream.send({ v: 1, type: 'agent.status', review: 'r1', watching: true, since: 'x' });
+    stream.send({ v: 1, type: 'agent.received', review: 'r1', upTo: 9 });
+
+    expect(card.textContent).not.toMatch(
+      /agent has the comment|picked it up|Waiting for the agent/,
+    );
+  });
+
   it('shows a new comment when a comment event arrives', async () => {
     const server = fakeServer();
     const stream = await openPage(server);
@@ -138,7 +188,8 @@ describe('live updates on the review page', () => {
       ],
     });
     stream.send({ v: 1, seq: 6, type: 'revision.published', review: 'r1' });
-    expect(await screen.findByText(/You're reading an older revision/)).toBeTruthy();
+    const banner = await screen.findByRole('status', { name: 'Newer revisions' });
+    expect(banner.textContent).toContain('Revision 2 arrived while you read.');
     expect(screen.getByRole('heading', { name: 'First draft' })).toBeTruthy();
   });
 
@@ -174,8 +225,9 @@ describe("the author's actions on the review page", () => {
 
   it('says in the notice bar what Update the docs did', async () => {
     const server = fakeServer({ answerWrite: () => new Response(null, { status: 202 }) });
+    server.state.threads = [plannedThread('t1')];
     await openPage(server);
-    fireEvent.click(await screen.findByRole('button', { name: 'Update the docs' }));
+    fireEvent.click(await enabledUpdateButton());
     expect((await screen.findByRole('status')).textContent).toContain(
       'The agent will update the documents',
     );
@@ -184,8 +236,9 @@ describe("the author's actions on the review page", () => {
 
   it("drops the update notice once the agent's new revision arrives", async () => {
     const server = fakeServer({ answerWrite: () => new Response(null, { status: 202 }) });
+    server.state.threads = [plannedThread('t1')];
     const stream = await openPage(server);
-    fireEvent.click(await screen.findByRole('button', { name: 'Update the docs' }));
+    fireEvent.click(await enabledUpdateButton());
     await screen.findByRole('status');
     // A comment event leaves the notice up.
     stream.send({ v: 1, seq: 6, type: 'comment.created', review: 'r1', comment: 't1' });
@@ -195,6 +248,77 @@ describe("the author's actions on the review page", () => {
     stream.send({ v: 1, seq: 7, type: 'revision.published', review: 'r1' });
 
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  });
+
+  it('keeps Update the docs off until a reply of the agent plans a change', async () => {
+    const server = fakeServer();
+    server.state.threads = [thread('t1')];
+    const stream = await openPage(server);
+    const button = (await screen.findByRole('button', {
+      name: 'Update the docs',
+    })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+
+    server.state.threads = [plannedThread('t1')];
+    stream.send({ v: 1, seq: 6, type: 'comment.created', review: 'r1', comment: 't1-reply' });
+
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it('turns Update the docs off after the click, until a reply plans another change', async () => {
+    const server = fakeServer({
+      answerWrite: () => {
+        server.state.review = review({ updateRequestedAt: '2026-12-03T11:10:00Z' });
+        return new Response(null, { status: 202 });
+      },
+    });
+    server.state.threads = [plannedThread('t1')];
+    const stream = await openPage(server);
+    const button = await enabledUpdateButton();
+
+    fireEvent.click(button);
+    await screen.findByRole('status');
+    await waitFor(() => expect(button.disabled).toBe(true));
+    expect(button.title).toMatch(/making the changes you asked for/);
+
+    const later = plannedThread('t2');
+    later.replies[0].createdAt = '2026-12-03T11:20:00Z';
+    server.state.threads = [plannedThread('t1'), later];
+    stream.send({ v: 1, seq: 8, type: 'comment.created', review: 'r1', comment: 't2-reply' });
+
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it("turns Update the docs off when the author's request came from another tab", async () => {
+    const server = fakeServer();
+    server.state.threads = [plannedThread('t1')];
+    const stream = await openPage(server);
+    const button = await enabledUpdateButton();
+
+    server.state.review = review({ updateRequestedAt: '2026-12-03T11:10:00Z' });
+    stream.send({ v: 1, seq: 7, type: 'publish.requested', review: 'r1' });
+
+    await waitFor(() => expect(button.disabled).toBe(true));
+  });
+
+  it('turns Update the docs off again once the agent publishes the planned change', async () => {
+    const server = fakeServer();
+    server.state.threads = [plannedThread('t1')];
+    const stream = await openPage(server);
+    const button = await enabledUpdateButton();
+
+    const [plan] = server.state.review.documents;
+    server.state.review = review({
+      documents: [
+        {
+          ...plan,
+          revisions: [...plan.revisions, { number: 2, publishedAt: '2026-12-03T11:30:00Z' }],
+        },
+      ],
+    });
+    stream.send({ v: 1, seq: 7, type: 'revision.published', review: 'r1' });
+
+    await waitFor(() => expect(button.disabled).toBe(true));
   });
 
   it('closes the review from the ⋯ menu, and then shows it read-only', async () => {
@@ -225,3 +349,12 @@ describe("the author's actions on the review page", () => {
     expect(screen.queryByRole('button', { name: 'Show more actions' })).toBeNull();
   });
 });
+
+/** The Update the docs button, once the page has found a planned change. */
+async function enabledUpdateButton(): Promise<HTMLButtonElement> {
+  const button = (await screen.findByRole('button', {
+    name: 'Update the docs',
+  })) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  return button;
+}

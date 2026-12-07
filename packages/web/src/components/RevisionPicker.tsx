@@ -5,14 +5,21 @@ import { formatRevisionTime } from '../lib/revision-time';
 interface Props {
   /** The document's revisions, oldest first. */
   revisions: RevisionSummary[];
-  /** The revision in view. */
+  /** The revision in view, or the side of a diff that this picker sets. */
   current: number;
   now: Date;
   onPick: (number: number) => void;
+  /**
+   * Which side of a diff the picker sets, such as "Older revision". A
+   * picker in a diff names only the revision's number, without its note.
+   */
+  side?: string;
+  /** Whether the reader may not pick a revision, such as one at or after a diff's newer side. */
+  unavailable?: (number: number) => boolean;
 }
 
 /** The button that names the revision in view, with the list of all revisions under it. */
-export function RevisionPicker({ revisions, current, now, onPick }: Props) {
+export function RevisionPicker({ revisions, current, now, onPick, side, unavailable }: Props) {
   const { open, setOpen, ref } = usePopover<HTMLDivElement>();
   const shown = revisions.find((r) => r.number === current);
   const latest = revisions[revisions.length - 1]?.number;
@@ -22,19 +29,23 @@ export function RevisionPicker({ revisions, current, now, onPick }: Props) {
       <button
         type="button"
         aria-expanded={open}
-        aria-label={`Revision ${current} of ${latest}. Pick another revision`}
+        aria-label={
+          side
+            ? `${side}: revision ${current}. Pick another revision`
+            : `Revision ${current} of ${latest}. Pick another revision`
+        }
         onClick={() => setOpen(!open)}
         className="flex items-center gap-2.5 max-w-full px-3 py-1.5 rounded-md border border-line-input bg-surface text-left"
       >
         <span className="font-semibold whitespace-nowrap">
-          Revision {current} of {latest}
+          {side ? `Revision ${current}` : `Revision ${current} of ${latest}`}
         </span>
         {shown && (
           <span className="text-muted whitespace-nowrap">
             {formatRevisionTime(shown.publishedAt, now)}
           </span>
         )}
-        {shown?.note && <span className="text-muted truncate">{shown.note}</span>}
+        {!side && shown?.note && <span className="text-muted truncate">{shown.note}</span>}
         <svg
           aria-hidden="true"
           width="14"
@@ -56,16 +67,18 @@ export function RevisionPicker({ revisions, current, now, onPick }: Props) {
         >
           {[...revisions].reverse().map((revision) => {
             const selected = revision.number === current;
+            const blocked = unavailable?.(revision.number) ?? false;
             return (
               <li key={revision.number}>
                 <button
                   type="button"
                   aria-current={selected ? 'true' : undefined}
+                  disabled={blocked}
                   onClick={() => {
                     setOpen(false);
                     if (!selected) onPick(revision.number);
                   }}
-                  className={`w-full flex flex-col gap-0.5 px-2.5 py-2 rounded-md text-left ${
+                  className={`w-full flex flex-col gap-0.5 px-2.5 py-2 rounded-md text-left disabled:opacity-40 disabled:cursor-not-allowed ${
                     selected ? 'bg-accent-soft' : 'hover:bg-page-alt'
                   }`}
                 >

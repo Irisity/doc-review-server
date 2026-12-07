@@ -42,3 +42,13 @@ export { findQuote } from './anchoring/find-quote';
 export type { QuoteContext, QuoteMatch, TextRange } from './anchoring/find-quote';
 export { sourceChanges } from './anchoring/source-changes';
 export type { SourceChange } from './anchoring/source-changes';
+export type { DiffUnit } from './format';
+export { diffRevisions } from './diff/revision-diff';
+export type {
+  AddedUnit,
+  DeletedText,
+  DiffInput,
+  InsertedText,
+  RemovedUnits,
+  RevisionDiff,
+} from './diff/revision-diff';

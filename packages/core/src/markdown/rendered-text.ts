@@ -44,8 +44,12 @@ function hasClass(element: Element, name: string): boolean {
   return Array.isArray(className) && className.includes(name);
 }
 
-/** The concatenated visible text under `node`. */
-function visibleText(node: Node): string {
+/**
+ * The concatenated visible text under `node`. The rendered text of a tree is
+ * the visible text of its root, so each top-level block takes up exactly its
+ * own visible text there.
+ */
+export function visibleText(node: Node): string {
   if (node.type === 'text') return node.value;
   if (isHidden(node) || !('children' in node)) return '';
   return node.children.map((child) => visibleText(child)).join('');

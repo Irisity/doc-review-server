@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { CommentAnchor, CommentEntry, CommentThread, Me } from './api';
+import type { CommentAnchor, CommentEntry, CommentThread, Me, ReviewDocument } from './api';
 import {
+  agentLine,
   authorName,
   canChange,
   commentBytes,
   mentionsAgent,
   openThreadCounts,
+  plannedChanges,
   replyGoesToAgentByDefault,
   threadsOnRevision,
 } from './comments';
@@ -148,5 +150,76 @@ describe('threadsOnRevision', () => {
   it('adds resolved threads when asked', () => {
     const { anchored } = threadsOnRevision(threads, 'doc', 2, true);
     expect(anchored.map((t) => t.thread.id)).toEqual(['here', 'resolved']);
+  });
+});
+
+describe('plannedChanges', () => {
+  const planned = (createdAt: string): CommentEntry => ({
+    ...entry('r', AGENT),
+    plannedChange: true,
+    createdAt,
+  });
+  const documentPublishedAt = (publishedAt: string): ReviewDocument => ({
+    id: 'doc',
+    repository: 'org/repo',
+    path: 'plan.md',
+    revisions: [{ number: 1, publishedAt }],
+  });
+
+  it('counts the planned changes made after the latest revision of their document', () => {
+    const threads = [thread({ replies: [planned('2026-12-03T11:00:00Z')] })];
+    expect(plannedChanges(threads, [documentPublishedAt('2026-12-03T10:00:00Z')])).toEqual({
+      waiting: 1,
+      requested: 0,
+    });
+  });
+
+  it('counts none once a revision of the document came after them', () => {
+    const threads = [thread({ replies: [planned('2026-12-03T11:00:00Z')] })];
+    expect(plannedChanges(threads, [documentPublishedAt('2026-12-03T12:00:00Z')])).toEqual({
+      waiting: 0,
+      requested: 0,
+    });
+  });
+
+  it('counts the changes planned before the latest update request as requested', () => {
+    const threads = [
+      thread({ replies: [planned('2026-12-03T11:00:00Z'), planned('2026-12-03T13:00:00Z')] }),
+    ];
+    const documents = [documentPublishedAt('2026-12-03T10:00:00Z')];
+    expect(plannedChanges(threads, documents, '2026-12-03T12:00:00Z')).toEqual({
+      waiting: 1,
+      requested: 1,
+    });
+  });
+
+  it("counts none of the agent's other replies", () => {
+    const threads = [thread({ replies: [entry('r', AGENT)] })];
+    expect(plannedChanges(threads, [documentPublishedAt('2026-12-01T00:00:00Z')])).toEqual({
+      waiting: 0,
+      requested: 0,
+    });
+  });
+});
+
+describe('agentLine', () => {
+  it('says the agent is replying once it has read the awaited event', () => {
+    expect(agentLine(thread({ awaitingAgent: 5 }), { watching: true, received: 5 })).toBe(
+      'replying',
+    );
+  });
+
+  it('says the comment waits while the agent has not read it', () => {
+    expect(agentLine(thread({ awaitingAgent: 5 }), { watching: true, received: 4 })).toBe(
+      'waiting',
+    );
+    expect(agentLine(thread({ awaitingAgent: 5 }), { watching: false, received: 4 })).toBe('away');
+  });
+
+  it('says nothing for a resolved thread, a thread that waits for nothing, or an unknown agent', () => {
+    const progress = { watching: true, received: 9 };
+    expect(agentLine(thread({ awaitingAgent: 5, state: 'resolved' }), progress)).toBeNull();
+    expect(agentLine(thread(), progress)).toBeNull();
+    expect(agentLine(thread({ awaitingAgent: 5 }), null)).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import type {
   ThreadState,
 } from './comments';
 import type { EventRecord } from './events';
+import type { Checkpoint, ReviewStore } from './reviews';
 import type { User } from './user';
 import type {
   DocumentName,
@@ -24,7 +25,7 @@ import type {
  * The schema version this code writes. A later release that changes the
  * schema adds a migration that runs when the stored `user_version` is lower.
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // Schema version 1, which every store starts from, with the tables of the
 // design's data model. MIGRATIONS bring it up to SCHEMA_VERSION.
@@ -130,6 +131,9 @@ const MIGRATIONS = [
    CREATE INDEX comments_by_thread ON comments (thread_id);
    CREATE INDEX events_deleted_comment ON events (json_extract(payload, '$.comment'))
      WHERE type = 'comment.deleted';`,
+  // Version 3 marks the agent's replies that plan a change to the document,
+  // so the page knows when Update the docs has work to do.
+  `ALTER TABLE comments ADD COLUMN planned_change INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export interface RevisionSummary {
@@ -153,7 +157,7 @@ type Row = Record<string, unknown>;
  * The SQLite store. It is the only code that touches SQLite, so a change to
  * `node:sqlite`'s experimental API changes only this file.
  */
-export class Store implements PublishStore, CommentStore {
+export class Store implements PublishStore, CommentStore, ReviewStore {
   private readonly db: DatabaseSync;
   /** The reviews that got events in the transaction that runs now. */
   private pendingReviews: Set<string> | null = null;
@@ -363,6 +367,54 @@ export class Store implements PublishStore, CommentStore {
     );
   }
 
+  getCheckpoint(userId: string, documentId: string): Checkpoint | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT revision_number, reviewed_at FROM checkpoints
+         WHERE user_id = ? AND document_id = ?`,
+      )
+      .get(userId, documentId) as Row | undefined;
+    return row && toCheckpoint(row);
+  }
+
+  setCheckpoint(
+    reviewId: string,
+    userId: string,
+    documentId: string,
+    checkpoint: Checkpoint,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO checkpoints (review_id, user_id, document_id, revision_number, reviewed_at)
+         VALUES (:reviewId, :userId, :documentId, :revision, :reviewedAt)
+         ON CONFLICT (review_id, user_id, document_id) DO UPDATE SET
+           revision_number = excluded.revision_number, reviewed_at = excluded.reviewed_at`,
+      )
+      .run({ reviewId, userId, documentId, ...checkpoint });
+  }
+
+  /** The user's checkpoint on each document of the review, by document id. */
+  checkpointsOf(reviewId: string, userId: string): Map<string, Checkpoint> {
+    const rows = this.db
+      .prepare(
+        `SELECT document_id, revision_number, reviewed_at FROM checkpoints
+         WHERE review_id = ? AND user_id = ?`,
+      )
+      .all(reviewId, userId) as Row[];
+    return new Map(rows.map((row) => [row.document_id as string, toCheckpoint(row)]));
+  }
+
+  openThreadsBy(userId: string, documentId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM comments
+         WHERE document_id = ? AND author = ? AND author_kind = 'human'
+           AND thread_id IS NULL AND state = 'open'`,
+      )
+      .get(documentId, userId) as Row;
+    return row.count as number;
+  }
+
   userName(id: string): string | undefined {
     const row = this.db.prepare('SELECT name FROM users WHERE id = ?').get(id) as Row | undefined;
     return row?.name as string | undefined;
@@ -410,9 +462,9 @@ export class Store implements PublishStore, CommentStore {
     this.db
       .prepare(
         `INSERT INTO comments (id, review_id, document_id, thread_id, author, author_kind, body,
-           sent_to_agent, answers_seq, state, resolved_by, created_at, updated_at)
+           sent_to_agent, answers_seq, planned_change, state, resolved_by, created_at, updated_at)
          VALUES (:id, :reviewId, :documentId, :threadId, :author, :authorKind, :body,
-           :sentToAgent, :answersSeq, :state, :resolvedBy, :createdAt, :updatedAt)`,
+           :sentToAgent, :answersSeq, :plannedChange, :state, :resolvedBy, :createdAt, :updatedAt)`,
       )
       .run({
         id: comment.id,
@@ -424,6 +476,7 @@ export class Store implements PublishStore, CommentStore {
         body: comment.body,
         sentToAgent: comment.sentToAgent ? 1 : 0,
         answersSeq: comment.answersSeq,
+        plannedChange: comment.plannedChange ? 1 : 0,
         state: comment.state,
         resolvedBy: comment.resolvedBy,
         createdAt: comment.createdAt,
@@ -606,6 +659,16 @@ export class Store implements PublishStore, CommentStore {
     return (row.seq as number | null) ?? 0;
   }
 
+  /** When the review's latest event of type `type` happened, or undefined when it has none. */
+  lastEventAt(reviewId: string, type: string): string | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT created_at FROM events WHERE review_id = ? AND type = ? ORDER BY seq DESC LIMIT 1',
+      )
+      .get(reviewId, type) as Row | undefined;
+    return row ? (row.created_at as string) : undefined;
+  }
+
   /** The review's events after sequence number `after`, oldest first. */
   eventsAfter(reviewId: string, after: number): EventRecord[] {
     const rows = this.db
@@ -648,6 +711,13 @@ function toRevisionSummary(row: Row): RevisionSummary {
   };
 }
 
+function toCheckpoint(row: Row): Checkpoint {
+  return {
+    revision: row.revision_number as number,
+    reviewedAt: row.reviewed_at as string,
+  };
+}
+
 function toComment(row: Row): CommentRecord {
   return {
     id: row.id as string,
@@ -659,6 +729,7 @@ function toComment(row: Row): CommentRecord {
     body: row.body as string,
     sentToAgent: row.sent_to_agent === 1,
     answersSeq: (row.answers_seq as number | null) ?? null,
+    plannedChange: row.planned_change === 1,
     state: row.state as ThreadState,
     resolvedBy: (row.resolved_by as string | null) ?? null,
     createdAt: row.created_at as string,

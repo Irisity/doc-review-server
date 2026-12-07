@@ -250,6 +250,21 @@ describe('doc-review reply', () => {
     ]);
   });
 
+  it('marks the reply as planning a change with --planned-change', async () => {
+    const published = await publish('docs/plan.md');
+    const thread = await startThread(published, 'every 30 seconds', 'Why so often?');
+    const { threads } = await list(published.review.id);
+
+    const output = await tool(
+      ['reply', '--seq', String(threads[0].latestSeq), '--planned-change', thread],
+      'valid-change: I will make it hourly. The change lands at the next update.\n',
+    );
+
+    expect(output.code, output.stderr).toBe(0);
+    const after = await list(published.review.id);
+    expect(after.threads[0].replies).toMatchObject([{ plannedChange: true }]);
+  });
+
   it('needs --seq', async () => {
     const output = await tool(['reply', 'c_x'], 'Text\n');
 

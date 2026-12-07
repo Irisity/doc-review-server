@@ -79,6 +79,16 @@ async function publishPlan(content: string) {
   };
 }
 
+/** Publish a new revision of the plan to the review, which reopens it when closed. */
+async function reopenWithPublish() {
+  const response = await send('POST', '/api/v1/publish', 'agent', {
+    review: reviewId,
+    files: [{ repository: 'Irisity/plans', path: 'plan.md', content: `${PLAN}\nMore.\n` }],
+  });
+  expect(response.status).toBe(200);
+  expect(store.getReview(reviewId)?.state).toBe('open');
+}
+
 interface Message {
   id?: string;
   data?: Record<string, unknown>;
@@ -160,13 +170,16 @@ afterEach(async () => {
 });
 
 describe('the event stream in a browser', () => {
-  it('starts with the agent status, then sends each new event with its sequence number as id', async () => {
+  it('starts with the agent status and how far the agent has read, then sends each new event with its sequence number as id', async () => {
     const stream = await openStream();
     expect(stream.response.headers.get('content-type')).toBe('text/event-stream');
 
     const status = await nextEvent(stream);
     expect(status?.data).toMatchObject({ v: 1, type: 'agent.status', watching: false });
     expect(status?.id).toBeUndefined();
+    const received = await nextEvent(stream);
+    expect(received?.data).toEqual({ v: 1, type: 'agent.received', review: reviewId, upTo: 0 });
+    expect(received?.id).toBeUndefined();
 
     const id = await comment();
     const event = await nextEvent(stream);
@@ -179,6 +192,7 @@ describe('the event stream in a browser', () => {
     const head = store.lastSeq(reviewId);
     const stream = await openStream();
     await stream.next();
+    await stream.next();
 
     expect(await stream.next()).toEqual({ id: String(head) });
   });
@@ -190,12 +204,14 @@ describe('the event stream in a browser', () => {
 
     const stream = await openStream('author', { 'Last-Event-ID': String(seqOfFirst) });
     await nextEvent(stream);
+    await nextEvent(stream);
 
     expect((await nextEvent(stream))?.data).toMatchObject({ comment: missed });
   });
 
   it('sends every event, including those the agent never sees', async () => {
     const stream = await openStream();
+    await nextEvent(stream);
     await nextEvent(stream);
 
     await comment('anna', false, 'Between us.');
@@ -223,6 +239,7 @@ describe('the event stream in a browser', () => {
     const stream = await openStream();
     await stream.next();
     await stream.next();
+    await stream.next();
 
     expect(await stream.next()).toEqual({ comment: 'keepalive' });
   });
@@ -230,9 +247,14 @@ describe('the event stream in a browser', () => {
   it('shows the agent as watching while its watch connection stays open', async () => {
     const page = await openStream();
     await nextEvent(page);
+    await nextEvent(page);
 
     const watch = await openStream('agent');
     expect((await nextEvent(page))?.data).toMatchObject({ type: 'agent.status', watching: true });
+    expect((await nextEvent(page))?.data).toMatchObject({
+      type: 'agent.received',
+      upTo: store.lastSeq(reviewId),
+    });
 
     await watch.close();
     expect((await nextEvent(page))?.data).toMatchObject({ type: 'agent.status', watching: false });
@@ -303,6 +325,20 @@ describe("the agent's event stream", () => {
     expect(response.status).toBe(409);
   });
 
+  it('leaves out a close that a later publish undid, and keeps watching', async () => {
+    const cursor = store.lastSeq(reviewId);
+    await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
+    await reopenWithPublish();
+    const sent = await comment('anna', true, 'After the reopen.');
+
+    const watch = await openStream('agent', { 'Last-Event-ID': String(cursor) });
+
+    expect((await nextEvent(watch))?.data).toMatchObject({ comment: sent });
+    await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
+    expect((await nextEvent(watch))?.data).toMatchObject({ type: 'review.closed' });
+    expect(await nextEvent(watch)).toBeNull();
+  });
+
   it('sends a close that came after the cursor, then ends', async () => {
     const cursor = store.lastSeq(reviewId);
     await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
@@ -364,6 +400,18 @@ describe('GET /api/v1/reviews/{id}/wait', () => {
     expect(body.events).toEqual([expect.objectContaining({ comment: waiting })]);
   });
 
+  it('leaves out a close that a later publish undid', async () => {
+    const cursor = store.lastSeq(reviewId);
+    await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
+    await reopenWithPublish();
+    const sent = await comment('anna', true, 'After the reopen.');
+
+    const { status, body } = await wait(`?after=${cursor}&timeout=0`);
+
+    expect(status).toBe(200);
+    expect(body.events).toEqual([expect.objectContaining({ comment: sent })]);
+  });
+
   it('answers 409 on a closed review with nothing pending', async () => {
     await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
 
@@ -390,10 +438,28 @@ describe('GET /api/v1/reviews/{id}/wait', () => {
   it('shows the agent as watching while it waits', async () => {
     const page = await openStream();
     await nextEvent(page);
+    await nextEvent(page);
 
     await wait(`?timeout=0`);
 
     expect((await nextEvent(page))?.data).toMatchObject({ type: 'agent.status', watching: true });
+  });
+
+  it('tells the page how far the agent has read, once a wait answers', async () => {
+    const page = await openStream();
+    await nextEvent(page);
+    await nextEvent(page);
+    await comment();
+
+    await wait(`?after=0&timeout=0`);
+
+    const events = [await nextEvent(page), await nextEvent(page), await nextEvent(page)];
+    expect(events.map((event) => event?.data)).toContainEqual({
+      v: 1,
+      type: 'agent.received',
+      review: reviewId,
+      upTo: store.lastSeq(reviewId),
+    });
   });
 });
 
@@ -436,6 +502,19 @@ describe('POST /api/v1/reviews/{id}/publish-requests', () => {
       type: 'publish.requested',
       payload: { by: { name: 'author', kind: 'human' } },
     });
+  });
+
+  it('gives the time of the latest request in the review', async () => {
+    const before = await (await send('GET', `/api/v1/reviews/${reviewId}`, 'anna')).json();
+    await send('POST', `/api/v1/reviews/${reviewId}/publish-requests`, 'author', {});
+
+    const after = await (await send('GET', `/api/v1/reviews/${reviewId}`, 'anna')).json();
+
+    expect(before).not.toHaveProperty('updateRequestedAt');
+    expect(after).toHaveProperty(
+      'updateRequestedAt',
+      store.eventsAfter(reviewId, 0).at(-1)?.createdAt,
+    );
   });
 
   it('refuses the agent and other reviewers with 403', async () => {

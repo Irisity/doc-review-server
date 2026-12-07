@@ -54,7 +54,9 @@ export function sanitizeRenderedMarkdown(html: string): string {
     ],
     // DOMPurify lets every other data-* attribute through. The web client
     // writes data-comment-ids on the highlights it adds after sanitizing, so a
-    // document that writes its own would fake a comment's highlight.
-    FORBID_ATTR: ['data-comment-ids'],
+    // document that writes its own would fake a comment's highlight. It writes
+    // the data-diff-* attributes on the marks of a diff, which a document
+    // must not fake either.
+    FORBID_ATTR: ['data-comment-ids', 'data-diff-change', 'data-diff-added', 'data-diff-removed'],
   });
 }

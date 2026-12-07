@@ -1,4 +1,12 @@
-import type { CommentAnchor, CommentAuthor, CommentEntry, CommentThread, Me } from './api';
+import type {
+  CommentAnchor,
+  CommentAuthor,
+  CommentEntry,
+  CommentThread,
+  Me,
+  ReviewDocument,
+} from './api';
+import type { AgentProgress } from './agent-progress';
 
 /** The size of a comment's text as the server counts it. */
 export function commentBytes(text: string): number {
@@ -93,4 +101,55 @@ export function threadsOnRevision(
     (anchor.status === 'orphaned' ? orphaned : anchored).push({ thread, anchor });
   }
   return { anchored, orphaned };
+}
+
+/**
+ * The agent's planned changes that it hasn't published yet. A reply that plans
+ * a change counts until the agent publishes a revision of the thread's
+ * document after it.
+ */
+export interface PlannedChanges {
+  /** The changes planned since the author last clicked Update the docs. */
+  waiting: number;
+  /** The changes the author's latest click asked for. */
+  requested: number;
+}
+
+/**
+ * Count the agent's planned changes, split at `updateRequestedAt`, the time
+ * the author last clicked **Update the docs**.
+ */
+export function plannedChanges(
+  threads: readonly CommentThread[],
+  documents: readonly ReviewDocument[],
+  updateRequestedAt?: string,
+): PlannedChanges {
+  const lastPublished = new Map(
+    documents.map((document) => [document.id, document.revisions.at(-1)?.publishedAt ?? '']),
+  );
+  const requestedAt = updateRequestedAt ? Date.parse(updateRequestedAt) : -Infinity;
+  const counts: PlannedChanges = { waiting: 0, requested: 0 };
+  for (const thread of threads) {
+    const published = Date.parse(lastPublished.get(thread.documentId) ?? '');
+    for (const reply of thread.replies) {
+      const at = Date.parse(reply.createdAt);
+      if (!reply.plannedChange || at <= published) continue;
+      if (at > requestedAt) counts.waiting++;
+      else counts.requested++;
+    }
+  }
+  return counts;
+}
+
+/**
+ * What a thread that waits for the agent says about it, or null for a thread
+ * that waits for nothing, or when the page doesn't know where the agent is.
+ */
+export function agentLine(
+  thread: CommentThread,
+  agent: AgentProgress | null,
+): 'replying' | 'waiting' | 'away' | null {
+  if (thread.awaitingAgent === undefined || thread.state !== 'open' || !agent) return null;
+  if (agent.received >= thread.awaitingAgent) return 'replying';
+  return agent.watching ? 'waiting' : 'away';
 }

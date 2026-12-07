@@ -11,6 +11,8 @@ export interface AgentStatusView {
 interface ReviewWatch {
   /** Open `watch` connections. */
   streams: number;
+  /** The newest sequence number the agent has read, through `watch` or `wait`. */
+  received: number;
   /** Agent requests that run now. */
   running: number;
   /** Until when, in milliseconds since the epoch, a finished request keeps the agent watching. */
@@ -36,6 +38,7 @@ export class AgentStatus {
   private readonly now: () => Date;
   private readonly startedAt: Date;
   private readonly onChange: (reviewId: string, status: AgentStatusView) => void;
+  private readonly onReceived: (reviewId: string, upTo: number) => void;
 
   /**
    * `onChange` hears of each change of a review's status. It must not throw.
@@ -44,9 +47,12 @@ export class AgentStatus {
    */
   constructor(options: {
     onChange: (reviewId: string, status: AgentStatusView) => void;
+    /** Hears each time the agent reads further into a review's events. It must not throw. */
+    onReceived?: (reviewId: string, upTo: number) => void;
     now?: () => Date;
   }) {
     this.onChange = options.onChange;
+    this.onReceived = options.onReceived ?? (() => {});
     this.now = options.now ?? (() => new Date());
     this.startedAt = this.now();
   }
@@ -56,6 +62,23 @@ export class AgentStatus {
     return review
       ? { watching: review.watching, since: review.since.toISOString() }
       : { watching: false, since: this.startedAt.toISOString() };
+  }
+
+  /**
+   * The newest sequence number the agent has read in the review since the
+   * server started, or 0. The agent acts on only some events, so it has read
+   * every event up to this number that it acts on.
+   */
+  received(reviewId: string): number {
+    return this.reviews.get(reviewId)?.received ?? 0;
+  }
+
+  /** Record that `watch` or `wait` handed the agent every event up to `upTo`. */
+  markReceived(reviewId: string, upTo: number): void {
+    const review = this.review(reviewId);
+    if (upTo <= review.received) return;
+    review.received = upTo;
+    this.onReceived(reviewId, upTo);
   }
 
   /** Count an open `watch` connection. Call the returned function once, when it closes. */
@@ -92,7 +115,14 @@ export class AgentStatus {
   private review(reviewId: string): ReviewWatch {
     let review = this.reviews.get(reviewId);
     if (!review) {
-      review = { streams: 0, running: 0, graceUntil: 0, watching: false, since: this.startedAt };
+      review = {
+        streams: 0,
+        received: 0,
+        running: 0,
+        graceUntil: 0,
+        watching: false,
+        since: this.startedAt,
+      };
       this.reviews.set(reviewId, review);
     }
     return review;

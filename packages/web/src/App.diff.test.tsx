@@ -1,0 +1,345 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fakeEventStreams } from '../test/fake-event-stream';
+import { App } from './App';
+import type { Checkpoint, CommentThread, Me, Review } from './lib/api';
+
+const ME: Me = { id: 'u-reviewer', name: 'Rui' };
+
+const CONTENT: Record<number, string> = {
+  1: '# Plan\n\nWe ship on Monday.\n\nThe team reviews the rollout.\n',
+  2: '# Plan\n\nWe ship on Friday.\n\nThe team reviews the rollout.\n',
+  3: '# Plan\n\nWe ship on Friday.\n\nThe team reviews the rollout.\n\nA new closing note.\n',
+  // Revision 4 only rewraps revision 2.
+  4: '# Plan\n\nWe ship\non Friday.\n\nThe team reviews the rollout.\n',
+};
+
+const PUBLISHED = '2026-12-04T09:00:00Z';
+
+/**
+ * A server with one document, whose revisions and checkpoint the test sets.
+ * It answers a checkpoint request by moving the checkpoint, as the real one does.
+ */
+function fakeServer(options: {
+  revisions: number;
+  checkpoint?: number;
+  threads?: CommentThread[];
+}) {
+  const state = {
+    revisions: options.revisions,
+    checkpoint: options.checkpoint,
+    threads: options.threads ?? [],
+  };
+  const writes: { url: string; body: unknown }[] = [];
+  const review = (): Review => ({
+    id: 'r1',
+    title: 'Milestone 2',
+    state: 'open',
+    owner: { id: 'u-author', name: 'Ada' },
+    documents: [
+      {
+        id: 'plan',
+        repository: 'org/server',
+        path: 'plan.md',
+        revisions: Array.from({ length: state.revisions }, (_, i) => ({
+          number: i + 1,
+          publishedAt: PUBLISHED,
+        })),
+        ...(state.checkpoint !== undefined && {
+          checkpoint: { revision: state.checkpoint, reviewedAt: PUBLISHED },
+        }),
+      },
+    ],
+  });
+  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method && init.method !== 'GET') {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      writes.push({ url, body });
+      if (url.endsWith('/checkpoint')) {
+        const { revision } = body as { revision: number };
+        state.checkpoint = Math.max(state.checkpoint ?? 0, revision);
+        const answer: Checkpoint & { documentId: string } = {
+          documentId: 'plan',
+          revision: state.checkpoint,
+          reviewedAt: PUBLISHED,
+        };
+        return Response.json(answer);
+      }
+      return Response.json({ id: 'new' }, { status: 201 });
+    }
+    if (url === '/api/v1/me') return Response.json(ME);
+    if (url === '/api/v1/reviews/r1') return Response.json(review());
+    if (url === '/api/v1/reviews/r1/comments') return Response.json({ threads: state.threads });
+    const match = /^\/api\/v1\/reviews\/r1\/documents\/plan\/revisions\/(\d+)$/.exec(url);
+    const number = Number(match?.[1]);
+    return Response.json({ number, publishedAt: PUBLISHED, content: CONTENT[number] });
+  });
+  return { fetchFn: fetchFn as unknown as typeof fetch, state, writes };
+}
+
+async function openPage(server: ReturnType<typeof fakeServer>, path = '/r/r1') {
+  const events = fakeEventStreams();
+  window.history.replaceState(null, '', path);
+  render(<App fetchFn={server.fetchFn} eventSource={events.EventSource} />);
+  await screen.findByRole('heading', { name: 'Plan' });
+  return events.latest();
+}
+
+const article = () => screen.getByRole('article', { name: 'Document' });
+const diffSwitch = () => screen.getByRole('switch', { name: 'Show changes' });
+const banner = () => screen.queryByRole('status', { name: 'Newer revisions' });
+const inserted = () => Array.from(article().querySelectorAll('ins'), (el) => el.textContent);
+const removed = () => Array.from(article().querySelectorAll('del'), (el) => el.textContent);
+const addedBlocks = () =>
+  Array.from(article().querySelectorAll('[data-diff-added]'), (el) => el.textContent);
+
+afterEach(() => {
+  window.getSelection()?.removeAllRanges();
+});
+
+describe('the diff on the review page', () => {
+  it('compares the revision in view with the one before it, for a reader without a checkpoint', async () => {
+    await openPage(fakeServer({ revisions: 2 }));
+
+    fireEvent.click(diffSwitch());
+
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+    expect(removed()).toEqual(['Monday']);
+    expect(diffSwitch().getAttribute('aria-checked')).toBe('true');
+    expect(window.location.search).toBe('?document=plan&revision=2&compare=1');
+    const compared = screen.getByRole('group', { name: 'Revisions compared' });
+    expect(compared.textContent).toMatch(/^Compare.*Revision 1.*with.*Revision 2/);
+    expect(screen.getByText('1 change')).toBeTruthy();
+  });
+
+  it("starts the diff at the reader's checkpoint", async () => {
+    await openPage(fakeServer({ revisions: 3, checkpoint: 1 }));
+
+    fireEvent.click(diffSwitch());
+
+    await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=3&compare=1'));
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+    expect(addedBlocks()).toEqual(['A new closing note.']);
+    expect(screen.getByText('2 changes')).toBeTruthy();
+  });
+
+  it('shows the revision in full again when the switch goes off', async () => {
+    await openPage(fakeServer({ revisions: 2 }), '/r/r1?document=plan&revision=2&compare=1');
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+
+    fireEvent.click(diffSwitch());
+
+    await waitFor(() => expect(inserted()).toEqual([]));
+    expect(removed()).toEqual([]);
+    expect(window.location.search).toBe('?document=plan&revision=2');
+  });
+
+  it('keeps the older side before the newer side', async () => {
+    await openPage(fakeServer({ revisions: 3 }), '/r/r1?document=plan&revision=2&compare=1');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Older revision: revision 1/ }));
+    const list = screen.getByRole('list', { name: 'Revisions' });
+    const entry = (n: number) =>
+      within(list).getByText(`Revision ${n}`).closest('button') as HTMLButtonElement;
+
+    expect([3, 2, 1].map((n) => entry(n).disabled)).toEqual([true, true, false]);
+  });
+
+  it('moves the older side back when the newer side moves to it', async () => {
+    await openPage(fakeServer({ revisions: 3 }), '/r/r1?document=plan&revision=3&compare=2');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Newer revision: revision 3/ }));
+    const list = screen.getByRole('list', { name: 'Revisions' });
+    fireEvent.click(within(list).getByText('Revision 2'));
+
+    await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=2&compare=1'));
+  });
+
+  it('says so when the two revisions read the same', async () => {
+    await openPage(fakeServer({ revisions: 4 }), '/r/r1?document=plan&revision=4&compare=2');
+
+    expect(await screen.findByText('Revisions 2 and 4 read the same.')).toBeTruthy();
+  });
+
+  it('scrolls smoothly to a change', async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    await openPage(fakeServer({ revisions: 3 }), '/r/r1?document=plan&revision=3&compare=1');
+    await waitFor(() => expect(screen.getByText('2 changes')).toBeTruthy());
+    scrollIntoView.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next change' }));
+
+    // The page opened from a link, so the first step goes to the first change.
+    const target = article().querySelector(`[data-diff-change="0"]`);
+    expect(scrollIntoView.mock.contexts).toContain(target);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+    scrollIntoView.mockRestore();
+  });
+
+  it('keeps the switch off for a document with one revision', async () => {
+    await openPage(fakeServer({ revisions: 1 }));
+
+    expect((diffSwitch() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('Mark as reviewed on the review page', () => {
+  it('records the revision in view, and shows it as reviewed', async () => {
+    const server = fakeServer({ revisions: 3 });
+    await openPage(server, '/r/r1?document=plan&revision=2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as reviewed' }));
+
+    expect(await screen.findByText('Reviewed')).toBeTruthy();
+    expect(server.writes).toEqual([
+      { url: '/api/v1/reviews/r1/documents/plan/checkpoint', body: { revision: 2 } },
+    ]);
+    // Revision 3 is newer than the checkpoint, so the list shows the new badge.
+    const list = screen.getByRole('navigation', { name: 'Documents in this review' });
+    expect(within(list).getByText('New')).toBeTruthy();
+  });
+
+  it('records the newer side of a diff', async () => {
+    const server = fakeServer({ revisions: 3 });
+    await openPage(server, '/r/r1?document=plan&revision=3&compare=1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as reviewed' }));
+
+    await screen.findByText('Reviewed');
+    expect(server.writes[0].body).toEqual({ revision: 3 });
+    const list = screen.getByRole('navigation', { name: 'Documents in this review' });
+    expect(within(list).getByRole('button', { name: /plan\.md, reviewed/ })).toBeTruthy();
+  });
+
+  it('shows as done on a revision before the checkpoint', async () => {
+    await openPage(fakeServer({ revisions: 3, checkpoint: 3 }), '/r/r1?document=plan&revision=1');
+
+    expect(screen.getByText('Reviewed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).toBeNull();
+  });
+});
+
+describe('the banner about newer revisions', () => {
+  it('counts the revisions since the checkpoint and offers their diff', async () => {
+    await openPage(fakeServer({ revisions: 3, checkpoint: 1 }));
+
+    expect(banner()?.textContent).toContain(
+      '2 new revisions since you marked revision 1 as reviewed.',
+    );
+    fireEvent.click(within(banner()!).getByRole('button', { name: 'Show the changes' }));
+
+    await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=3&compare=1'));
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+  });
+
+  it('keeps the text in view when a revision arrives, and offers it', async () => {
+    const server = fakeServer({ revisions: 1 });
+    const stream = await openPage(server);
+    await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=1'));
+
+    server.state.revisions = 2;
+    stream.send({ v: 1, seq: 7, type: 'revision.published', review: 'r1' });
+
+    await waitFor(() =>
+      expect(banner()?.textContent).toContain('Revision 2 arrived while you read.'),
+    );
+    expect(article().textContent).toContain('Monday');
+    fireEvent.click(within(banner()!).getByRole('button', { name: 'Open revision 2' }));
+    await waitFor(() => expect(article().textContent).toContain('Friday'));
+  });
+
+  it('offers to move the diff to the latest revision, keeping its base', async () => {
+    const server = fakeServer({ revisions: 2 });
+    const stream = await openPage(server, '/r/r1?document=plan&revision=2&compare=1');
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+
+    server.state.revisions = 3;
+    stream.send({ v: 1, seq: 7, type: 'revision.published', review: 'r1' });
+    const offer = await screen.findByRole('button', { name: 'Include the new changes' });
+    expect(inserted()).toEqual(['Friday']);
+    fireEvent.click(offer);
+
+    await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=3&compare=1'));
+  });
+
+  it('offers a diff of only the new changes, from the newer side of the diff in view', async () => {
+    const server = fakeServer({ revisions: 2 });
+    const stream = await openPage(server, '/r/r1?document=plan&revision=2&compare=1');
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+
+    server.state.revisions = 3;
+    stream.send({ v: 1, seq: 7, type: 'revision.published', review: 'r1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Show only the new changes' }));
+
+    await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=3&compare=2'));
+    await waitFor(() => expect(addedBlocks()).toEqual(['A new closing note.']));
+    expect(inserted()).toEqual([]);
+  });
+
+  it('stays away once dismissed', async () => {
+    await openPage(fakeServer({ revisions: 3, checkpoint: 1 }));
+
+    fireEvent.click(within(banner()!).getByRole('button', { name: 'Dismiss' }));
+
+    expect(banner()).toBeNull();
+  });
+
+  it('rereads the checkpoints when a revision is marked as reviewed elsewhere', async () => {
+    const server = fakeServer({ revisions: 2, checkpoint: 1 });
+    const stream = await openPage(server);
+    expect(banner()).not.toBeNull();
+
+    server.state.checkpoint = 2;
+    stream.send({ v: 1, seq: 8, type: 'revision.reviewed', review: 'r1' });
+
+    await waitFor(() => expect(banner()).toBeNull());
+    expect(screen.getByText('Reviewed')).toBeTruthy();
+  });
+});
+
+describe('unsent comments across revisions', () => {
+  it('keeps a half-written new comment when the reader opens a newer revision', async () => {
+    const server = fakeServer({ revisions: 2 });
+    await openPage(server, '/r/r1?document=plan&revision=1');
+    select('team reviews');
+    const field = await screen.findByLabelText('New comment');
+    fireEvent.change(field, { target: { value: 'Who on the team?' } });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Show changes' }));
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+
+    expect((screen.getByLabelText('New comment') as HTMLTextAreaElement).value).toBe(
+      'Who on the team?',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+    // The comment belongs to the revision it was started on.
+    expect(server.writes[0].body).toMatchObject({
+      revision: 1,
+      body: 'Who on the team?',
+      anchor: { quote: 'team reviews' },
+    });
+  });
+});
+
+/** Select `text` inside the article, and release the mouse. */
+function select(text: string) {
+  const walker = document.createTreeWalker(article(), NodeFilter.SHOW_TEXT);
+  let node: Text | null = null;
+  while (walker.nextNode()) {
+    const current = walker.currentNode as Text;
+    if (current.data.includes(text)) {
+      node = current;
+      break;
+    }
+  }
+  const start = node!.data.indexOf(text);
+  const range = document.createRange();
+  range.setStart(node!, start);
+  range.setEnd(node!, start + text.length);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(node!.parentElement!, { button: 0 });
+}

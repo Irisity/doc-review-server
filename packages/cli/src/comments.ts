@@ -22,15 +22,19 @@ Options:
   --json  Print the threads as one JSON object.
 `;
 
-export const REPLY_HELP = `Usage: doc-review reply --seq <seq> [--json] <comment>
+export const REPLY_HELP = `Usage: doc-review reply --seq <seq> [--planned-change] [--json] <comment>
 
 Replies in the thread of the comment, with the text it reads from standard
 input.
 
 Options:
-  --seq <seq>  The sequence number of the latest event about that comment
-               that you read, from an event line or from doc-review comments.
-  --json       Print the server's answer as one JSON object.
+  --seq <seq>         The sequence number of the latest event about that
+                      comment that you read, from an event line or from
+                      doc-review comments.
+  --planned-change    Marks the reply as planning a change that lands at the
+                      next update. The author's Update the docs button stays
+                      off until a reply plans a change.
+  --json              Print the server's answer as one JSON object.
 `;
 
 export const RESOLVE_HELP = `Usage: doc-review resolve [--json] <comment>
@@ -64,6 +68,7 @@ interface CommentResponse {
   createdAt: string;
   updatedAt: string;
   latestSeq?: number;
+  plannedChange?: boolean;
 }
 
 interface AnchorResponse {
@@ -88,6 +93,8 @@ interface CommentView {
   reviewer_text: string;
   sentToAgent: boolean;
   latestSeq?: number;
+  /** Set on the agent's replies that plan a change for the next update. */
+  plannedChange?: true;
   createdAt: string;
   updatedAt: string;
 }
@@ -148,7 +155,12 @@ export async function replyCommand(args: string[], context: Context): Promise<nu
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { seq: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' } },
+    options: {
+      seq: { type: 'string' },
+      'planned-change': { type: 'boolean' },
+      json: { type: 'boolean' },
+      help: { type: 'boolean' },
+    },
   });
   if (values.help) {
     context.out(REPLY_HELP);
@@ -173,7 +185,11 @@ export async function replyCommand(args: string[], context: Context): Promise<nu
   const { client } = await connectClient(context.connectOptions, context.err);
   const answer = await client.post<{ id: string; thread: string }>(
     `/api/v1/comments/${encodeURIComponent(commentId)}/replies`,
-    { body: text, seq: Number(values.seq) },
+    {
+      body: text,
+      seq: Number(values.seq),
+      ...(values['planned-change'] && { plannedChange: true }),
+    },
     REQUEST_TIMEOUT_MS,
   );
   context.out(
@@ -222,6 +238,7 @@ function commentView(comment: CommentResponse): CommentView {
     reviewer_text: comment.body,
     sentToAgent: comment.sentToAgent,
     ...(comment.latestSeq !== undefined && { latestSeq: comment.latestSeq }),
+    ...(comment.plannedChange === true && { plannedChange: true as const }),
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
   };

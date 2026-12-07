@@ -1,4 +1,5 @@
 import type { ReviewDocument } from '../lib/api';
+import { documentMark } from '../lib/checkpoints';
 import { groupByRepository, splitPath } from '../lib/documents';
 
 interface Props {
@@ -24,6 +25,7 @@ export function DocumentList({ documents, currentId, openCounts, onOpen }: Props
               const current = document.id === currentId;
               const { name, folder } = splitPath(document.path);
               const open = openCounts?.get(document.id) ?? 0;
+              const mark = documentMark(document);
               return (
                 <li key={document.id}>
                   <button
@@ -39,6 +41,23 @@ export function DocumentList({ documents, currentId, openCounts, onOpen }: Props
                       <span className={current ? 'font-semibold' : 'font-medium'}>{name}</span>
                       {folder && <span className="ml-1.5 text-[11px] text-muted">{folder}</span>}
                     </span>
+                    {mark === 'reviewed' && (
+                      <span
+                        title="You marked the latest revision as reviewed."
+                        className="flex-none text-open-ink"
+                      >
+                        <span aria-hidden="true">✓</span>
+                        <span className="sr-only">, reviewed</span>
+                      </span>
+                    )}
+                    {mark === 'new' && (
+                      <span
+                        title="This document has revisions newer than the one you marked as reviewed."
+                        className="flex-none px-1.5 rounded-full bg-accent-soft text-link text-[10px] font-semibold uppercase"
+                      >
+                        New
+                      </span>
+                    )}
                     {open > 0 && (
                       <span className="ml-auto flex-none text-[11px] text-muted">
                         <span aria-hidden="true">{open}</span>

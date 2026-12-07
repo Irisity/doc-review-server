@@ -85,7 +85,11 @@ Each entry names the md-redline code first and this repository's copy second.
   table of tools, with each tool's id, label and comment prefixes. It drops the
   rest of the settings. The server and every browser read the same fixed list.
 - `src/lib/visible-text.ts` and its test are
-  `packages/web/src/lib/visible-text.ts` and its test, unchanged.
+  `packages/web/src/lib/visible-text.ts` and its test. The copy exports
+  `DIFF_REMOVED_ATTRIBUTE`, and it skips the text inside any element that
+  carries that attribute. The page shows removed text of a diff in such
+  elements, and that text is not part of the revision. The test adds a case
+  for that removed text.
 - `src/lib/sanitize-html.ts` and its test are
   `packages/web/src/lib/sanitize-html.ts` and its test. The test imports the
   pipeline from `@doc-review/core`. Its local-link test gives the document's
@@ -94,7 +98,9 @@ Each entry names the md-redline code first and this repository's copy second.
   on every element, where md-redline's allowed it. The web client writes that
   attribute on the highlights it adds, so a document must not write its own.
   The test that md-redline's sanitizer keeps the attribute becomes a test that
-  it strips it.
+  it strips it. The sanitizer also forbids `data-diff-change`,
+  `data-diff-added` and `data-diff-removed`, which the web client writes on
+  the marks of a diff, and a test checks that it strips them.
 - `src/lib/heading-slugs.ts` and its test are
   `packages/web/src/lib/heading-slugs.ts` and its test. The copy has these
   changes:
@@ -148,9 +154,11 @@ Each entry names the md-redline code first and this repository's copy second.
     outside diagrams.
   - It adds `textStartOf`, which measures a label's offset from its first
     visible text node, so the text of a diagram's style sheet doesn't count.
+  - It returns no selection when the selection touches removed text of a
+    diff, because a comment can only quote the revision on the page.
   - The test drops the `@vitest-environment jsdom` line, because every web
     test runs in jsdom. It drops the stub of `Range.getBoundingClientRect`,
-    and it adds tests of selections in diagrams.
+    and it adds tests of selections in diagrams and beside removed text.
 - `src/hooks/useSelection.ts` and its test are
   `packages/web/src/hooks/useSelection.ts` and its test. The copy has these
   changes:
@@ -219,7 +227,9 @@ Each entry names the md-redline code first and this repository's copy second.
   rest is new code for doc-review's comments:
   - `CommentForm` drops the selection pill, templates, drafts and quick
     comment. It adds the Send to agent checkbox, which typing `@agent` ticks,
-    and the 10 KB limit.
+    and the 10 KB limit. It keeps its unposted text in doc-review's own
+    drafts, which `src/lib/drafts.ts` defines, so the text survives a switch
+    to another revision.
   - `CommentCard` drops md-redline's anchor repair, context menu, compact mode
     and resolve modes. It shows a comment's author, time and whether it went
     to the agent, and renders its text as text.

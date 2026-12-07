@@ -24,15 +24,25 @@ export interface Reload {
   newRevision: boolean;
 }
 
-/** What one event changes on the page, or null when the page has nothing to do. */
-export type EventEffect = { status: AgentStatus } | { reload: Reload } | null;
+/**
+ * What one event changes on the page, or null when the page has nothing to
+ * do. `received` is the newest sequence number the agent has read, as an
+ * `agent.received` event gives it.
+ */
+export type EventEffect =
+  | { status: AgentStatus }
+  | { received: number }
+  | { reload: Reload }
+  | null;
 
 /** Every reread the page does when its event stream opens or reopens. */
 export const RELOAD_ALL: Reload = { review: true, comments: true, newRevision: false };
 
 /**
  * Read the `data` of one message on the event stream. A new revision brings
- * new anchors, so it rereads the comments as well as the review. The page
+ * new anchors, so it rereads the comments as well as the review. A revision
+ * marked as reviewed rereads the review, which holds the reader's checkpoints,
+ * and an update request rereads it for the request's time. The page
  * ignores data it cannot read and event types it does not show.
  */
 export function eventEffect(data: string): EventEffect {
@@ -49,11 +59,21 @@ export function eventEffect(data: string): EventEffect {
     if (typeof watching !== 'boolean' || typeof since !== 'string') return null;
     return { status: { watching, since } };
   }
+  if (type === 'agent.received') {
+    const { upTo } = event as { upTo?: unknown };
+    if (typeof upTo !== 'number' || !Number.isSafeInteger(upTo) || upTo < 0) return null;
+    return { received: upTo };
+  }
   if (typeof type !== 'string') return null;
   if (type.startsWith('comment.')) {
     return { reload: { review: false, comments: true, newRevision: false } };
   }
   if (type === 'revision.published') return { reload: { ...RELOAD_ALL, newRevision: true } };
   if (type === 'review.closed' || type === 'review.reopened') return { reload: RELOAD_ALL };
+  // A checkpoint the reader set in another tab moves their marks in this one,
+  // and an update request turns off the author's Update the docs button.
+  if (type === 'revision.reviewed' || type === 'publish.requested') {
+    return { reload: { review: true, comments: false, newRevision: false } };
+  }
   return null;
 }

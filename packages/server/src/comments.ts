@@ -22,6 +22,8 @@ export interface CommentRecord {
   sentToAgent: boolean;
   /** For an agent's reply, the sequence number of the event it answered. */
   answersSeq: number | null;
+  /** Whether an agent's reply plans a change that lands at the next update. */
+  plannedChange: boolean;
   /** A root's thread state. A reply's state is always `open`. */
   state: ThreadState;
   /** Who resolved a resolved thread. */
@@ -107,6 +109,8 @@ export interface NewReply {
   sentToAgent: boolean;
   /** For the agent's reply, the sequence number of the latest event it read for the thread. */
   seq?: number;
+  /** For the agent's reply, whether it plans a change that lands at the next update. */
+  plannedChange?: boolean;
 }
 
 const encoder = new TextEncoder();
@@ -165,6 +169,7 @@ export class Comments {
         body: request.body,
         sentToAgent: request.sentToAgent,
         answersSeq: null,
+        plannedChange: false,
         state: 'open',
         resolvedBy: null,
         createdAt: at,
@@ -221,6 +226,7 @@ export class Comments {
         body: request.body,
         sentToAgent: actor.kind === 'human' && request.sentToAgent,
         answersSeq: actor.kind === 'agent' ? request.seq! : null,
+        plannedChange: actor.kind === 'agent' && request.plannedChange === true,
         state: 'open',
         resolvedBy: null,
         createdAt: at,

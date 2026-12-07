@@ -30,6 +30,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectVisibleTextNodes,
+  DIFF_REMOVED_ATTRIBUTE,
   getVisibleTextContent,
   getVisibleTextOffset,
 } from './visible-text';
@@ -54,6 +55,13 @@ describe('visible-text helpers', () => {
     expect(getVisibleTextContent(root).replace(/\s+/g, ' ').trim()).toBe(
       'Intro Visible label Outro',
     );
+  });
+
+  it('skips removed text of a diff, which is not part of the revision', () => {
+    document.body.innerHTML = `<div id="root"><p>Alpha <del ${DIFF_REMOVED_ATTRIBUTE}="">old </del>Beta</p><div ${DIFF_REMOVED_ATTRIBUTE}="block"><p>Gone</p></div></div>`;
+
+    const root = document.getElementById('root')!;
+    expect(getVisibleTextContent(root)).toBe('Alpha Beta');
   });
 
   it('collects only visible text nodes', () => {

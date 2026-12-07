@@ -72,11 +72,41 @@ export interface RenderContext {
   path?: string;
 }
 
+/**
+ * One block that the diff between two revisions compares as a whole, such as
+ * a paragraph, a list or a code block. A revision's units are the top-level
+ * blocks of its HTML, in order, one per top-level element.
+ */
+export interface DiffUnit {
+  /**
+   * What sort of block the unit is, such as `p`, `ul`, `h2` or `table:3` for
+   * a table of three columns. The diff marks words only between units of the
+   * same kinds, and shows any other change as a removed and an added block.
+   */
+  kind: string;
+  /**
+   * How the diff compares the unit's text with its earlier version:
+   * - `words` marks the words that changed, as for a paragraph;
+   * - `lines` marks the lines that changed, as for a code block;
+   * - `whole` marks only the whole block, as for a diagram that only the
+   *   browser can draw.
+   */
+  compare: 'words' | 'lines' | 'whole';
+  /** The whole block in the source. */
+  span: SourceSpan;
+  /** Where the block's text starts in the rendered text. */
+  start: number;
+  /** Where the block's text ends in the rendered text, exclusive. */
+  end: number;
+}
+
 /** One revision rendered for reading. */
 export interface RenderedRevision {
   /** Sanitized HTML, with source positions on its blocks. */
   html: string;
   rendered: RenderedText;
+  /** The top-level blocks of `html`, in order, which the diff between revisions compares. */
+  units: DiffUnit[];
 }
 
 export interface FormatPlugin {

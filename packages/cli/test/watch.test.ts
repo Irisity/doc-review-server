@@ -109,6 +109,17 @@ function startWatch(target: string) {
   };
 }
 
+/** Mark the published revision as reviewed, as the author's browser would. */
+async function markReviewed(published: Published) {
+  const { documentId, revision } = published.files[0];
+  const response = await api(
+    published,
+    `/api/v1/reviews/${published.review.id}/documents/${documentId}/checkpoint`,
+    { method: 'POST', body: JSON.stringify({ revision }) },
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
 function cursorOf(reviewId: string): number | undefined {
   const path = join(sandbox.home, '.local/state/doc-review/cursors', reviewId);
   return existsSync(path) ? Number(readFileSync(path, 'utf8')) : undefined;
@@ -173,6 +184,29 @@ describe('doc-review watch', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     expect(again.lines.map((line) => line.comment)).toEqual([first, later]);
+  });
+
+  it('prints a line when a reviewer marks a revision as reviewed', async () => {
+    const published = await publish('docs/plan.md');
+    await startThread(published, 'Still open.');
+    const watch = startWatch(published.review.id);
+    await watch.until(1, 'the outstanding comment');
+
+    await markReviewed(published);
+    await watch.until(2, 'the revision.reviewed event');
+
+    expect(watch.lines[1]).toEqual({
+      v: 1,
+      seq: expect.any(Number),
+      type: 'revision.reviewed',
+      review: published.review.id,
+      documentId: published.files[0].documentId,
+      repository: 'Irisity/example',
+      document: 'docs/plan.md',
+      revision: 1,
+      by: { name: expect.any(String), kind: 'human' },
+      openThreads: 1,
+    });
   });
 
   it("takes one of the review's files in place of its id", async () => {
@@ -279,6 +313,22 @@ describe('doc-review wait', () => {
     const output = await pending;
     expect(output.code, output.stderr).toBe(0);
     expect(JSON.parse(output.stdout)).toMatchObject({ comment: thread });
+  });
+
+  it('prints a revision.reviewed event', async () => {
+    const published = await publish('docs/plan.md');
+    await markReviewed(published);
+
+    const output = await tool(['wait', '--after', '0', '--timeout', '0', published.review.id]);
+
+    expect(output.code, output.stderr).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({
+      type: 'revision.reviewed',
+      document: 'docs/plan.md',
+      revision: 1,
+      by: { kind: 'human' },
+      openThreads: 0,
+    });
   });
 
   it('exits with nothing printed once the timeout passes', async () => {

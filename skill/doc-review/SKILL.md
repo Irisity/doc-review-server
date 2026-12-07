@@ -58,9 +58,10 @@ Each printed line is one event in JSON. Skip an event whose `seq` you already ha
   comment sent to the agent, unless you already answered that one.
 - `publish.requested`: the author clicked **Update the docs**. Update the documents, as described
   under [Update the documents](#update-the-documents).
-- `revision.reviewed`: tell the author in the terminal who finished which revision, how many of
-  that reviewer's threads are still open, and whether planned changes wait for the next update.
-  Do not update because of it.
+- `revision.reviewed`: a reviewer clicked **Mark as reviewed**. Tell the author in the terminal
+  who finished which revision, from `by.name`, `document` and `revision`. Say how many of that
+  reviewer's threads on the document are still open, from `openThreads`, and whether changes you
+  planned wait for the next update. Do not update or publish because of it.
 - `review.closed`: stop watching. When a later publish reopens the review, start watching again.
 - `review.deleted`: stop watching, and tell the author that the review was deleted.
 
@@ -87,7 +88,8 @@ EOF
 The reply states the classification and the outcome:
 
 - For `valid-change`, describe the change you plan, and say that it lands at the next update. Edit
-  no file yet.
+  no file yet. Add `--planned-change` to the `reply` command, so the author's **Update the docs**
+  button turns on. Leave it off every other reply.
 - For `valid-explanation`, give the explanation.
 - For `needs-clarification`, ask the question.
 - For `not-actionable`, say why the document stays as it is.
@@ -102,7 +104,8 @@ drop it.
 Update only when `publish.requested` arrives or the author asks in the terminal. An update covers
 the whole review:
 
-1. Make every change you planned since the last update.
+1. Make every change you planned since the last update. `doc-review comments <review> --json` marks
+   each reply that planned one with `"plannedChange": true`.
 2. Read each open thread's current quote with `doc-review comments <review> --json`. For every open
    thread whose quoted text you changed, write a hint to a JSON file outside the repository, keyed
    by the thread's id. A hint is `{"quote": "<new text>"}` with the new text copied exactly from

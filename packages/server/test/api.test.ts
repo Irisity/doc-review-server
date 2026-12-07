@@ -517,6 +517,102 @@ describe('reading a review', () => {
   });
 });
 
+describe('marking a revision as reviewed', () => {
+  async function twoRevisions() {
+    const first = await publishOk({ files: [doc('docs/plan.md', 'one\n')] });
+    await publishOk({ files: [doc('docs/plan.md', 'two\n')] });
+    const reviewId = first.review.id;
+    const documentId = first.files[0].documentId;
+    return { reviewId, documentId, url: `/api/v1/reviews/${reviewId}/documents/${documentId}` };
+  }
+
+  function mark(url: string, body: unknown, headers: Record<string, string> = {}) {
+    return app.request(`${url}/checkpoint`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Test-User': 'reader', ...headers },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function documentsAs(reviewId: string, user: string) {
+    const response = await app.request(`/api/v1/reviews/${reviewId}`, {
+      headers: { 'X-Test-User': user },
+    });
+    return ((await response.json()) as { documents: Record<string, unknown>[] }).documents;
+  }
+
+  it("answers with the reader's checkpoint, which the review then gives that reader only", async () => {
+    const { reviewId, url } = await twoRevisions();
+
+    const response = await mark(url, { revision: 1 });
+
+    expect(response.status).toBe(200);
+    const answer = (await response.json()) as { revision: number; reviewedAt: string };
+    expect(answer).toMatchObject({ revision: 1 });
+    expect((await documentsAs(reviewId, 'reader'))[0].checkpoint).toEqual({
+      revision: 1,
+      reviewedAt: answer.reviewedAt,
+    });
+    expect((await documentsAs(reviewId, 'other'))[0]).not.toHaveProperty('checkpoint');
+  });
+
+  it('keeps a newer checkpoint when the reader marks an older revision', async () => {
+    const { url } = await twoRevisions();
+    await mark(url, { revision: 2 });
+
+    const response = await mark(url, { revision: 1 });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ revision: 2 });
+  });
+
+  it('names the revision when the document does not have it', async () => {
+    const { url } = await twoRevisions();
+
+    for (const revision of [3, 0, 'x']) {
+      const response = await mark(url, { revision });
+      expect(response.status, String(revision)).toBe(400);
+      expect(((await response.json()) as ProblemBody).invalidParams[0].name).toBe('revision');
+    }
+  });
+
+  it('answers 403 to the agent token', async () => {
+    const { url } = await twoRevisions();
+
+    const response = await mark(url, { revision: 1 }, { Authorization: `Bearer ${TOKEN}` });
+
+    expect(response.status).toBe(403);
+  });
+
+  it('answers 409 on a closed review', async () => {
+    const { reviewId, url } = await twoRevisions();
+    await app.request(`/api/v1/reviews/${reviewId}/close`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      body: '{}',
+    });
+
+    expect((await mark(url, { revision: 1 })).status).toBe(409);
+  });
+
+  it('answers 404 for a document of another review', async () => {
+    const { documentId } = await twoRevisions();
+    const other = await publishOk({ files: [doc('docs/b.md', 'b\n')], new: true });
+
+    const response = await mark(`/api/v1/reviews/${other.review.id}/documents/${documentId}`, {
+      revision: 1,
+    });
+
+    expect(response.status).toBe(404);
+  });
+
+  it('answers 401 to a request that the provider does not identify', async () => {
+    const { url } = await twoRevisions();
+
+    expect((await mark(url, { revision: 1 }, { 'X-Test-User': '' })).status).toBe(401);
+  });
+});
+
 describe('review pages', () => {
   it('answers 503 when the web client is not built', async () => {
     const response = await app.request('/r/r_any');

@@ -47,9 +47,10 @@ describe('Store', () => {
   it('brings a store of schema version 1 up to the current schema, and keeps its data', () => {
     const path = join(dir, 'doc-review.db');
     new Store(path).close();
-    // Undo version 2, so the file holds what a version 1 server wrote.
+    // Undo versions 3 and 2, so the file holds what a version 1 server wrote.
     const db = new DatabaseSync(path);
-    db.exec(`ALTER TABLE anchors DROP COLUMN line_start;
+    db.exec(`ALTER TABLE comments DROP COLUMN planned_change;
+      ALTER TABLE anchors DROP COLUMN line_start;
       ALTER TABLE anchors DROP COLUMN line_end;
       DROP INDEX comments_by_review;
       DROP INDEX comments_by_thread;
@@ -65,6 +66,10 @@ describe('Store', () => {
       (column) => column.name,
     );
     expect(columns).toEqual(expect.arrayContaining(['line_start', 'line_end']));
+    const commentColumns = (
+      raw.prepare('PRAGMA table_info(comments)').all() as { name: string }[]
+    ).map((column) => column.name);
+    expect(commentColumns).toContain('planned_change');
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(store.userName('local:anna')).toBe('anna');
     store.close();

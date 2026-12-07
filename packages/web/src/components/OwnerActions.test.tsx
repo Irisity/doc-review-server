@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import type { PlannedChanges } from '../lib/comments';
 import { OwnerActions } from './OwnerActions';
 
 interface Sent {
@@ -24,13 +25,26 @@ function fakeServer(answer: () => Response | Promise<Response>) {
   return { fetchFn: fetchFn as unknown as typeof fetch, sent };
 }
 
-function show(server: ReturnType<typeof fakeServer>) {
+const ONE_PLANNED: PlannedChanges = { waiting: 1, requested: 0 };
+
+function show(
+  server: ReturnType<typeof fakeServer>,
+  plannedChanges: PlannedChanges | null = ONE_PLANNED,
+  onRequested: () => Promise<void> = vi.fn(async () => {}),
+) {
   const onNotice = vi.fn();
   const onClosed = vi.fn();
   render(
-    <OwnerActions reviewId="r1" fetchFn={server.fetchFn} onNotice={onNotice} onClosed={onClosed} />,
+    <OwnerActions
+      reviewId="r1"
+      fetchFn={server.fetchFn}
+      onNotice={onNotice}
+      onClosed={onClosed}
+      onRequested={onRequested}
+      plannedChanges={plannedChanges}
+    />,
   );
-  return { onNotice, onClosed };
+  return { onNotice, onClosed, onRequested };
 }
 
 const forbidden = () =>
@@ -40,6 +54,35 @@ const forbidden = () =>
   );
 
 describe('Update the docs', () => {
+  it('stays off while the agent plans no change', () => {
+    show(
+      fakeServer(() => new Response(null, { status: 202 })),
+      { waiting: 0, requested: 0 },
+    );
+    const button = screen.getByRole('button', { name: 'Update the docs' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toMatch(/plans no change yet/);
+  });
+
+  it('stays off once the author asked for every planned change', () => {
+    show(
+      fakeServer(() => new Response(null, { status: 202 })),
+      { waiting: 0, requested: 2 },
+    );
+    const button = screen.getByRole('button', { name: 'Update the docs' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toMatch(/making the changes you asked for/);
+  });
+
+  it('stays on while the page cannot tell what the agent plans', () => {
+    show(
+      fakeServer(() => new Response(null, { status: 202 })),
+      null,
+    );
+    const button = screen.getByRole('button', { name: 'Update the docs' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+
   it('asks for an update with a JSON body, and says the agent will update the documents', async () => {
     const server = fakeServer(() => new Response(null, { status: 202 }));
     const { onNotice } = show(server);
@@ -74,17 +117,29 @@ describe('Update the docs', () => {
     );
   });
 
-  it('turns the button off while the request runs', async () => {
+  it('turns the button off while the request runs and the page rereads the review', async () => {
     let answer!: (response: Response) => void;
+    let reread!: () => void;
     const server = fakeServer(() => new Promise((resolve) => (answer = resolve)));
-    show(server);
+    const onRequested = vi.fn(() => new Promise<void>((resolve) => (reread = resolve)));
+    show(server, ONE_PLANNED, onRequested);
     const button = screen.getByRole('button', { name: 'Update the docs' }) as HTMLButtonElement;
     fireEvent.click(button);
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(server.sent).toHaveLength(1);
     await act(async () => answer(new Response(null, { status: 202 })));
+    expect(onRequested).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    await act(async () => reread());
     expect(button.disabled).toBe(false);
+  });
+
+  it('leaves the review unread when the request fails', async () => {
+    const { onNotice, onRequested } = show(fakeServer(forbidden));
+    fireEvent.click(screen.getByRole('button', { name: 'Update the docs' }));
+    await waitFor(() => expect(onNotice).toHaveBeenCalled());
+    expect(onRequested).not.toHaveBeenCalled();
   });
 });
 

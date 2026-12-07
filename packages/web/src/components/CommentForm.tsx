@@ -25,9 +25,10 @@
  * SOFTWARE.
  */
 
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useId, useState, type KeyboardEvent } from 'react';
 import { MAX_COMMENT_BYTES } from '@doc-review/core';
 import { commentBytes, mentionsAgent } from '../lib/comments';
+import { DraftsContext } from '../lib/drafts';
 
 interface Props {
   /** The field's visible label, such as "New comment" or "Reply". */
@@ -46,6 +47,11 @@ interface Props {
   /** Runs on the first change to the text, so the page can keep the selection. */
   onStartTyping?: () => void;
   autoFocus?: boolean;
+  /**
+   * Names the form among the page's drafts, such as `reply:<thread id>`. The
+   * form keeps its unposted text there, and finds it again when it mounts.
+   */
+  draftKey?: string;
 }
 
 /**
@@ -62,9 +68,14 @@ export function CommentForm({
   onCancel,
   onStartTyping,
   autoFocus = false,
+  draftKey,
 }: Props) {
-  const [text, setText] = useState(initialText);
-  const [sendToAgent, setSendToAgent] = useState(initialSendToAgent ?? false);
+  const drafts = useContext(DraftsContext);
+  const [restored] = useState(() => (draftKey ? drafts.get(draftKey) : undefined));
+  const [text, setText] = useState(restored?.text ?? initialText);
+  const [sendToAgent, setSendToAgent] = useState(
+    restored?.sendToAgent ?? initialSendToAgent ?? false,
+  );
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const fieldId = useId();
@@ -74,11 +85,32 @@ export function CommentForm({
   const unchanged = text.trim() === initialText.trim();
   const blocked = sending || tooLarge || text.trim() === '' || (initialText !== '' && unchanged);
 
+  // A restored draft has been typed already, so the page keeps its selection.
+  useEffect(() => {
+    if (restored && restored.text !== initialText) onStartTyping?.();
+    // Only the draft found on mount counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const keepDraft = (next: { text: string; sendToAgent: boolean }) => {
+    if (draftKey) drafts.set(draftKey, next);
+  };
+  const dropDraft = () => {
+    if (draftKey) drafts.delete(draftKey);
+  };
+
   const handleChange = (next: string) => {
     if (text === initialText && next !== initialText) onStartTyping?.();
     // Typing @agent ticks the box; removing it leaves the box as it is.
-    if (mentionsAgent(next) && !mentionsAgent(text)) setSendToAgent(true);
+    const send = mentionsAgent(next) && !mentionsAgent(text) ? true : sendToAgent;
+    setSendToAgent(send);
     setText(next);
+    keepDraft({ text: next, sendToAgent: send });
+  };
+
+  const cancel = () => {
+    dropDraft();
+    onCancel();
   };
 
   const handleSubmit = async () => {
@@ -87,6 +119,7 @@ export function CommentForm({
     setError(null);
     try {
       await onSubmit(text, sendToAgent);
+      dropDraft();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -103,7 +136,7 @@ export function CommentForm({
       e.preventDefault();
       // Only a fresh press. A held Escape must not carry on into cancelling.
       if (e.repeat) return;
-      onCancel();
+      cancel();
     }
   };
 
@@ -144,7 +177,10 @@ export function CommentForm({
               id={checkboxId}
               type="checkbox"
               checked={sendToAgent}
-              onChange={(e) => setSendToAgent(e.target.checked)}
+              onChange={(e) => {
+                setSendToAgent(e.target.checked);
+                keepDraft({ text, sendToAgent: e.target.checked });
+              }}
               className="w-4 h-4 m-0 accent-primary"
             />
             <label htmlFor={checkboxId}>Send to agent</label>
@@ -153,7 +189,7 @@ export function CommentForm({
         <span className="ml-auto flex gap-2">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={cancel}
             className="px-3 py-1.5 rounded-md border border-line-input bg-surface text-ink text-[13px]"
           >
             Cancel

@@ -11,6 +11,7 @@ import {
   threadsSentToAgent,
   type EventRecord,
   type EventView,
+  withoutUndoneCloses,
 } from './events';
 import { problem, type InvalidParam } from './problem';
 import type { Store } from './store';
@@ -98,7 +99,7 @@ export function addEventRoutes(app: Hono, options: EventRouteOptions): void {
     if (!forAgent) return { events: logged, examined };
     const comments = store.listComments(reviewId);
     const sent = threadsSentToAgent(comments);
-    const acted = logged.filter((event) => agentActsOn(event, sent));
+    const acted = withoutUndoneCloses(logged).filter((event) => agentActsOn(event, sent));
     if (!outstanding || store.getReview(reviewId)?.state !== 'open') {
       return { events: acted, examined };
     }
@@ -165,6 +166,7 @@ export function addEventRoutes(app: Hono, options: EventRouteOptions): void {
             const next = feed(review.id, cursor, forAgent, false);
             cursor = next.examined;
             await sendAll(next.events);
+            if (forAgent) agentStatus.markReceived(review.id, cursor);
           }),
         live: (view) => {
           if (!forAgent) queue(() => send(view));
@@ -185,11 +187,17 @@ export function addEventRoutes(app: Hono, options: EventRouteOptions): void {
       };
       stream.onAbort(end);
 
-      // A browser learns the agent's status first, then the events it missed.
+      // A browser learns the agent's status and how far the agent has read
+      // first, then the events it missed.
       if (!forAgent) {
-        queue(() =>
-          send(liveEventView(review.id, 'agent.status', { ...agentStatus.status(review.id) })),
-        );
+        queue(async () => {
+          await send(
+            liveEventView(review.id, 'agent.status', { ...agentStatus.status(review.id) }),
+          );
+          await send(
+            liveEventView(review.id, 'agent.received', { upTo: agentStatus.received(review.id) }),
+          );
+        });
       }
       // A message with an id and no data sets the reader's last event id
       // without an event, so a reader that reconnects before any event
@@ -197,6 +205,7 @@ export function addEventRoutes(app: Hono, options: EventRouteOptions): void {
       queue(() => stream.write(`id: ${startedAt}\n\n`));
       queue(async () => {
         await sendAll(first.events);
+        if (forAgent) agentStatus.markReceived(review.id, cursor);
         if (forAgent && closed) end();
       });
       await finished;
@@ -225,6 +234,7 @@ export function addEventRoutes(app: Hono, options: EventRouteOptions): void {
         if (review.state === 'closed') return reviewClosed(c);
         result = await nextEvents(review.id, start, (timeout ?? MAX_WAIT_SECONDS) * 1000, c);
       }
+      agentStatus.markReceived(review.id, result.examined);
       return c.json({ events: result.events.map(eventView), lastSeq: result.examined });
     } finally {
       done();

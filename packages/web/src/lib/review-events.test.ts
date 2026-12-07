@@ -14,6 +14,15 @@ describe('eventEffect', () => {
     expect(eventEffect(event({ type: 'agent.status', watching: 'yes' }))).toBeNull();
   });
 
+  it('keeps how far the agent has read, as an agent.received event gives it', () => {
+    expect(eventEffect(event({ type: 'agent.received', upTo: 12 }))).toEqual({ received: 12 });
+  });
+
+  it('ignores an agent.received event without a sequence number', () => {
+    expect(eventEffect(event({ type: 'agent.received', upTo: 'twelve' }))).toBeNull();
+    expect(eventEffect(event({ type: 'agent.received' }))).toBeNull();
+  });
+
   it.each([
     'comment.created',
     'comment.updated',
@@ -41,12 +50,18 @@ describe('eventEffect', () => {
     },
   );
 
-  it.each(['publish.requested', 'revision.reviewed', 'presence.changed'])(
-    'does nothing on %s, which the page does not show',
+  it.each(['revision.reviewed', 'publish.requested'])(
+    'rereads the review on %s, which moves a checkpoint or the update request',
     (type) => {
-      expect(eventEffect(event({ seq: 4, type }))).toBeNull();
+      expect(eventEffect(event({ seq: 4, type }))).toEqual({
+        reload: { review: true, comments: false, newRevision: false },
+      });
     },
   );
+
+  it.each(['presence.changed'])('does nothing on %s, which the page does not show', (type) => {
+    expect(eventEffect(event({ seq: 4, type }))).toBeNull();
+  });
 
   it('ignores data that is not an event', () => {
     expect(eventEffect('not json')).toBeNull();

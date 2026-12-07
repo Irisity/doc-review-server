@@ -3,7 +3,8 @@ import { expect, test } from './harness';
 // The agent watches a review while a reviewer comments, answers each comment
 // as it arrives, updates the document when the author clicks Update the docs,
 // and stops when the author closes the review, as phase 4 of milestone 2
-// promises.
+// promises. The reviewer reads the update as a diff and marks it as reviewed,
+// which reaches the agent too, as phase 5 promises.
 
 const PLAN = '# Plan\n\nThe probe runs every thirty seconds.\n\nResults go to the store.\n';
 const PLAN_2 = '# Plan\n\nThe probe runs every sixty seconds.\n\nResults go to the store.\n';
@@ -47,14 +48,21 @@ test('the agent answers comments as they arrive, updates on request, and stops a
   await anna.getByRole('button', { name: 'Comment', exact: true }).click();
   const created = await watch.next('comment.created');
   expect(created).toMatchObject({ quote: 'thirty', reviewer_text: 'Why so often?' });
+  // The thread says the agent has the comment, and the author can't ask for an
+  // update before the agent plans a change.
+  await expect(anna.getByRole('region', { name: 'Comment by anna on "thirty"' })).toContainText(
+    'The agent has the comment and is writing a reply.',
+  );
+  await expect(author.getByRole('button', { name: 'Update the docs' })).toBeDisabled();
 
   // The agent's reply shows on both pages without a reload.
   await agent.run(
-    ['reply', '--seq', String(created.seq), created.comment as string],
+    ['reply', '--seq', String(created.seq), '--planned-change', created.comment as string],
     'valid-change: I will make it sixty seconds. The change lands at the next update.\n',
   );
   const annaThread = anna.getByRole('region', { name: 'Comment by anna on "thirty"' });
   await expect(annaThread).toContainText('I will make it sixty seconds.');
+  await expect(annaThread).not.toContainText('writing a reply');
   await expect(author.getByRole('region', { name: 'Comment by anna on "thirty"' })).toContainText(
     'I will make it sixty seconds.',
   );
@@ -63,6 +71,7 @@ test('the agent answers comments as they arrive, updates on request, and stops a
   await expect(anna.getByRole('button', { name: 'Update the docs' })).toHaveCount(0);
   await author.getByRole('button', { name: 'Update the docs' }).click();
   await expect(author.getByText('The agent will update the documents')).toBeVisible();
+  await expect(author.getByRole('button', { name: 'Update the docs' })).toBeDisabled();
   await watch.next('publish.requested');
 
   agent.write('docs/plan.md', PLAN_2);
@@ -82,6 +91,25 @@ test('the agent answers comments as they arrive, updates on request, and stops a
     'Moved',
   );
 
+  // Anna reads what the update changed, and marks the new revision as reviewed.
+  await anna.getByRole('switch', { name: 'Show changes' }).click();
+  const page = anna.getByRole('article', { name: 'Document' });
+  await expect(page.locator('ins')).toHaveText(['sixty']);
+  await expect(page.locator('del')).toHaveText(['thirty']);
+  await expect(anna.getByText('1 change', { exact: true })).toBeVisible();
+  await anna.getByRole('button', { name: 'Mark as reviewed' }).click();
+  await expect(anna.getByText('Reviewed', { exact: true })).toBeVisible();
+  await expect(
+    anna
+      .getByRole('navigation', { name: 'Documents in this review' })
+      .getByRole('button', { name: /, reviewed/ }),
+  ).toBeVisible();
+  expect(await watch.next('revision.reviewed')).toMatchObject({
+    revision: 2,
+    by: { name: 'anna', kind: 'human' },
+    openThreads: 1,
+  });
+
   // Closing the review ends the watch, and the page turns read-only.
   await author.getByRole('button', { name: 'Show more actions' }).click();
   await author.getByRole('button', { name: 'Close review' }).click();
@@ -92,6 +120,7 @@ test('the agent answers comments as they arrive, updates on request, and stops a
   expect(watch.events.map((event) => event.type)).toEqual([
     'comment.created',
     'publish.requested',
+    'revision.reviewed',
     'review.closed',
   ]);
 });

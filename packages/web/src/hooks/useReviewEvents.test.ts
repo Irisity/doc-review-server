@@ -37,21 +37,30 @@ describe('useReviewEvents', () => {
 
   it('gives no agent status until the first agent.status event, then the latest one', () => {
     const { latest, hook } = watch();
-    expect(hook.result.current).toBeNull();
+    expect(hook.result.current.status).toBeNull();
     latest().send({ v: 1, type: 'agent.status', review: 'r1', watching: true, since: 'a' });
     latest().send({ v: 1, type: 'agent.status', review: 'r1', watching: false, since: 'b' });
-    expect(hook.result.current).toEqual({ watching: false, since: 'b' });
+    expect(hook.result.current.status).toEqual({ watching: false, since: 'b' });
+  });
+
+  it('gives how far the agent has read once an agent.received event arrives', () => {
+    const { latest, hook, onReload } = watch();
+    expect(hook.result.current.received).toBeNull();
+    latest().send({ v: 1, type: 'agent.received', review: 'r1', upTo: 7 });
+    expect(hook.result.current.received).toBe(7);
+    expect(onReload).not.toHaveBeenCalled();
   });
 
   it("closes the stream when the review changes, and drops the old review's status", () => {
     const { streams, latest, hook } = watch('r1');
     latest().send({ v: 1, type: 'agent.status', review: 'r1', watching: true, since: 'a' });
+    latest().send({ v: 1, type: 'agent.received', review: 'r1', upTo: 7 });
     hook.rerender({ id: 'r2' });
     expect(streams.map((s) => [s.url, s.closed])).toEqual([
       ['/api/v1/reviews/r1/events', true],
       ['/api/v1/reviews/r2/events', false],
     ]);
-    expect(hook.result.current).toBeNull();
+    expect(hook.result.current).toEqual({ status: null, received: null });
   });
 
   it('closes the stream when the page unmounts', () => {

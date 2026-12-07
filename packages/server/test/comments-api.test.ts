@@ -106,9 +106,16 @@ interface ThreadView {
   body: string;
   sentToAgent: boolean;
   latestSeq: number;
+  awaitingAgent?: number;
   resolvedBy?: { name: string; kind: string };
   anchors: Record<string, unknown>[];
-  replies: { id: string; author: { kind: string }; answersSeq?: number; body: string }[];
+  replies: {
+    id: string;
+    author: { kind: string };
+    answersSeq?: number;
+    plannedChange?: boolean;
+    body: string;
+  }[];
 }
 
 async function threads(): Promise<ThreadView[]> {
@@ -300,6 +307,64 @@ describe('replies', () => {
     expect(thread.replies).toMatchObject([
       { author: { kind: 'agent' }, answersSeq: latestSeq, body: 'I will make it hourly.' },
     ]);
+  });
+
+  it("marks the agent's reply that plans a change", async () => {
+    const id = await newComment('anna');
+    const [{ latestSeq }] = await threads();
+
+    const response = await send('POST', `/api/v1/comments/${id}/replies`, {
+      as: 'agent',
+      body: { body: 'valid-change: I will make it hourly.', seq: latestSeq, plannedChange: true },
+    });
+
+    expect(response.status).toBe(201);
+    const [thread] = await threads();
+    expect(thread.replies[0].plannedChange).toBe(true);
+  });
+
+  it("leaves plannedChange off the agent's other replies", async () => {
+    const id = await newComment('anna');
+    const [{ latestSeq }] = await threads();
+    await send('POST', `/api/v1/comments/${id}/replies`, {
+      as: 'agent',
+      body: { body: 'valid-explanation: It matches the old service.', seq: latestSeq },
+    });
+
+    const [thread] = await threads();
+    expect(thread.replies[0]).not.toHaveProperty('plannedChange');
+  });
+
+  it('answers 400 naming plannedChange when a person sends it', async () => {
+    const id = await newComment('anna');
+    const response = await send('POST', `/api/v1/comments/${id}/replies`, {
+      as: 'bo',
+      body: { body: 'Me too.', sentToAgent: false, plannedChange: true },
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ProblemBody).invalidParams![0].name).toBe('plannedChange');
+  });
+
+  it('gives the event a thread waits on the agent for, until the agent replies', async () => {
+    const id = await newComment('anna');
+    const [waiting] = await threads();
+    expect(waiting.awaitingAgent).toBe(waiting.latestSeq);
+
+    await send('POST', `/api/v1/comments/${id}/replies`, {
+      as: 'agent',
+      body: { body: 'valid-explanation: It matches the old service.', seq: waiting.latestSeq },
+    });
+
+    const [answered] = await threads();
+    expect(answered).not.toHaveProperty('awaitingAgent');
+  });
+
+  it('gives no awaited event for a thread not sent to the agent', async () => {
+    const response = await createComment('anna', { sentToAgent: false });
+    expect(response.status).toBe(201);
+
+    const [thread] = await threads();
+    expect(thread).not.toHaveProperty('awaitingAgent');
   });
 
   it('answers 400 naming seq when the agent leaves it out', async () => {

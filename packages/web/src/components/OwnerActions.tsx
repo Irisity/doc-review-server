@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { usePopover } from '../hooks/usePopover';
 import { closeReview, requestUpdate } from '../lib/api';
+import type { PlannedChanges } from '../lib/comments';
 
 interface Props {
   /** An open review. The server refuses an update of a closed one. */
@@ -10,6 +11,17 @@ interface Props {
   onNotice: (message: string) => void;
   /** Runs once the server has closed the review, so the page can read it again. */
   onClosed: () => void;
+  /**
+   * Runs once the server has taken an update request, so the page can read
+   * the request's time. The button stays off until the promise settles.
+   */
+  onRequested: () => Promise<void>;
+  /**
+   * The agent's planned changes that it hasn't published yet, or null while
+   * the page can't tell. With none planned since the latest request, Update
+   * the docs has nothing to ask for, so the button stays off.
+   */
+  plannedChanges: PlannedChanges | null;
 }
 
 /**
@@ -24,7 +36,15 @@ interface Props {
 export const UPDATE_REQUESTED_NOTICE =
   'The agent will update the documents and publish each one it changes.';
 
-export function OwnerActions({ reviewId, fetchFn, onNotice, onClosed }: Props) {
+export function OwnerActions({
+  reviewId,
+  fetchFn,
+  onNotice,
+  onClosed,
+  onRequested,
+  plannedChanges,
+}: Props) {
+  const nothingNew = plannedChanges?.waiting === 0;
   const [updating, setUpdating] = useState(false);
   const { open, setOpen, ref } = usePopover<HTMLDivElement>();
 
@@ -33,6 +53,7 @@ export function OwnerActions({ reviewId, fetchFn, onNotice, onClosed }: Props) {
     try {
       await requestUpdate(reviewId, fetchFn);
       onNotice(UPDATE_REQUESTED_NOTICE);
+      await onRequested();
     } catch (error) {
       onNotice(`The update request failed. ${reason(error)}`);
     } finally {
@@ -56,7 +77,8 @@ export function OwnerActions({ reviewId, fetchFn, onNotice, onClosed }: Props) {
     <>
       <button
         type="button"
-        disabled={updating}
+        disabled={updating || nothingNew}
+        title={updateTitle(plannedChanges)}
         onClick={() => void update()}
         className="px-3 py-[7px] rounded-md bg-primary text-white font-semibold disabled:opacity-60"
       >
@@ -92,6 +114,16 @@ export function OwnerActions({ reviewId, fetchFn, onNotice, onClosed }: Props) {
       </div>
     </>
   );
+}
+
+function updateTitle(planned: PlannedChanges | null): string {
+  if (!planned) return 'Ask the agent to make the changes it planned.';
+  const { waiting, requested } = planned;
+  if (waiting > 0) return `The agent plans ${waiting} ${waiting === 1 ? 'change' : 'changes'}.`;
+  if (requested > 0) {
+    return 'The agent is making the changes you asked for. A reply that plans another change turns the button on again.';
+  }
+  return 'The agent plans no change yet. Once a reply plans one, you can ask for the update.';
 }
 
 function reason(error: unknown): string {

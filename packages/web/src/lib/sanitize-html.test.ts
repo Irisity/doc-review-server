@@ -70,6 +70,14 @@ describe('sanitizeRenderedMarkdown on pipeline output', () => {
     expect(html).not.toContain('data-comment-ids');
   });
 
+  it('strips the data-diff-* attributes, so a document cannot fake a change', () => {
+    const html = sanitizeRenderedMarkdown(
+      '<ins data-diff-change="0">new</ins><del data-diff-removed="">old</del><p data-diff-added="">x</p>',
+    );
+    expect(html).toContain('new</ins>');
+    expect(html).not.toContain('data-diff-');
+  });
+
   it('still strips script tags and event handlers', () => {
     const html = sanitizeRenderedMarkdown(
       '<a href="https://example.com" target="_blank" onclick="alert(1)">x</a><script>alert(2)</script>',

@@ -36,9 +36,19 @@ const HIDDEN_TEXT_ANCESTOR_TAGS = new Set([
   'METADATA',
 ]);
 
+/**
+ * The attribute on text that a diff shows from an older revision, such as a
+ * removed word or block. That text isn't part of the revision in view, so
+ * offsets in the visible text skip it.
+ */
+export const DIFF_REMOVED_ATTRIBUTE = 'data-diff-removed';
+
 function isHiddenTextContainer(el: Element): boolean {
   // SVG tag names keep their case (`desc`, `defs`), HTML ones are upper case.
-  return HIDDEN_TEXT_ANCESTOR_TAGS.has(el.tagName.toUpperCase());
+  return (
+    HIDDEN_TEXT_ANCESTOR_TAGS.has(el.tagName.toUpperCase()) ||
+    el.hasAttribute(DIFF_REMOVED_ATTRIBUTE)
+  );
 }
 
 /** Whether `node` is, or sits inside, an element whose text never shows. */

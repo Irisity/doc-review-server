@@ -7,6 +7,13 @@ export interface RevisionSummary {
   note?: string;
 }
 
+/** The newest revision of a document that the reader marked as reviewed. */
+export interface Checkpoint {
+  revision: number;
+  /** When the reader clicked Mark as reviewed, as an ISO 8601 time. */
+  reviewedAt: string;
+}
+
 /** A document in a review, named by its repository and its path from the repository's root. */
 export interface ReviewDocument {
   id: string;
@@ -14,6 +21,8 @@ export interface ReviewDocument {
   path: string;
   /** Oldest first. A document always has at least one revision. */
   revisions: RevisionSummary[];
+  /** The reader's checkpoint, when the reader has marked a revision as reviewed. */
+  checkpoint?: Checkpoint;
 }
 
 export interface Review {
@@ -22,6 +31,8 @@ export interface Review {
   state: 'open' | 'closed';
   /** The review's author. A browser whose person has this id is an owner browser. */
   owner: { id: string; name: string };
+  /** When the author last clicked Update the docs, absent before the first click. */
+  updateRequestedAt?: string;
   documents: ReviewDocument[];
 }
 
@@ -156,6 +167,8 @@ export interface CommentEntry {
   author: CommentAuthor;
   body: string;
   sentToAgent: boolean;
+  /** Set on the agent's replies that plan a change for the next update. */
+  plannedChange?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -165,6 +178,11 @@ export interface CommentThread extends CommentEntry {
   documentId: string;
   state: 'open' | 'resolved';
   resolvedBy?: CommentAuthor;
+  /**
+   * The sequence number of the newest event in the thread that the agent has
+   * yet to answer, or undefined when the thread waits for nothing from it.
+   */
+  awaitingAgent?: number;
   /** One anchor per revision the thread was anchored on, oldest first. */
   anchors: CommentAnchor[];
   /** Oldest first. */
@@ -263,6 +281,24 @@ export async function requestUpdate(
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   await sendJson('POST', `${reviewUrl(reviewId)}/publish-requests`, {}, fetchFn);
+}
+
+/**
+ * Mark a revision of a document as reviewed, as **Mark as reviewed** does.
+ * The checkpoint only moves forward, so an older revision changes nothing.
+ */
+export async function markReviewed(
+  reviewId: string,
+  documentId: string,
+  revision: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  await sendJson(
+    'POST',
+    `${reviewUrl(reviewId)}/documents/${encodeURIComponent(documentId)}/checkpoint`,
+    { revision },
+    fetchFn,
+  );
 }
 
 /** The address of the review's event stream, which an `EventSource` reads. */

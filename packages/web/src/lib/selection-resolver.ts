@@ -29,6 +29,7 @@ import { CONTEXT_LENGTH } from '@doc-review/core';
 import { diagramOf, labelOf, type DiagramElement } from './diagrams';
 import {
   collectVisibleTextNodes,
+  DIFF_REMOVED_ATTRIBUTE,
   getVisibleTextContent,
   getVisibleTextOffset,
 } from './visible-text';
@@ -96,6 +97,9 @@ export function resolveSelection(containerEl: HTMLElement): SelectionInfo | null
 
   const range = clampToContainer(sel.getRangeAt(0), containerEl);
   if (!range) return null;
+  // Text a diff shows from an older revision isn't in the revision in view,
+  // so no comment can anchor to it.
+  if (touchesRemovedText(range, containerEl)) return null;
 
   // `Selection.toString()` reports block boundaries, so two paragraphs come
   // back separated by a blank line; `Range.toString()` runs them together.
@@ -138,6 +142,17 @@ export function resolveSelection(containerEl: HTMLElement): SelectionInfo | null
     contextAfter,
     offset: adjustedStart,
   };
+}
+
+/** Whether `range` starts, ends or passes through text that a diff shows as removed. */
+function touchesRemovedText(range: Range, containerEl: HTMLElement): boolean {
+  const selector = `[${DIFF_REMOVED_ATTRIBUTE}]`;
+  const inRemoved = (node: Node) =>
+    (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)?.closest(
+      selector,
+    ) != null;
+  if (inRemoved(range.startContainer) || inRemoved(range.endContainer)) return true;
+  return Array.from(containerEl.querySelectorAll(selector)).some((el) => range.intersectsNode(el));
 }
 
 /**

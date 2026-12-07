@@ -138,7 +138,7 @@ test('comments follow their text through a new revision, and the agent answers t
   // The page hides resolved threads until the reader asks for them.
   await bo.getByRole('button', { name: 'Show resolved (1)' }).click();
   const resolved = bo.getByRole('region', { name: 'Comment by anna on "sixty"' });
-  await expect(resolved).toContainText('Resolved by author');
+  await expect(resolved).toContainText('Resolved by Agent');
   await resolved.getByRole('button', { name: 'Reopen' }).click();
   await expect(resolved).not.toContainText('Resolved');
 
