@@ -72,8 +72,8 @@ it, say so, and do not call the change done.
 ## Branches, commits and pull requests
 - This repository has no Jira project. Every commit and pull request uses the no-ticket form that
   `deps/rnd-workflow/docs/branching-strategy.md` describes, with a `(No ticket): ` prefix.
-- Commit on `main`, and create no branches. One person works here and nothing is pushed yet, so
-  this overrides the branching guide's rule against committing on `main`.
+- Commit on `main`, and create no branches. One person works here, so this overrides the branching
+  guide's rule against committing on `main`.
 - Do not commit unless asked.
 - Before writing a commit message or opening a PR, read and follow
   `deps/rnd-workflow/docs/branching-strategy.md`.
