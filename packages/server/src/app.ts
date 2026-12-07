@@ -306,6 +306,7 @@ export function createApp(options: AppOptions): Hono {
       createdAt: review.createdAt,
       url: reviewUrl(review.id),
       ...(updateRequestedAt !== undefined && { updateRequestedAt }),
+      agent: agentStatus.status(review.id),
       documents: store.listDocuments(review.id).map((document) => ({
         id: document.id,
         repository: document.repository,

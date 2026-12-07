@@ -463,6 +463,38 @@ describe('GET /api/v1/reviews/{id}/wait', () => {
   });
 });
 
+describe('GET /api/v1/reviews/{id}', () => {
+  async function agentOfReview(as: string): Promise<unknown> {
+    const response = await send('GET', `/api/v1/reviews/${reviewId}`, as);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { agent: unknown }).agent;
+  }
+
+  it('shows the agent as not watching without an open watch, to every reader', async () => {
+    // The agent reads first, so a read that counted as watching would show in the later answers.
+    for (const as of ['agent', 'author', 'anna']) {
+      expect(await agentOfReview(as)).toEqual({ watching: false, since: expect.any(String) });
+    }
+  });
+
+  it('shows the agent as watching while its watch connection stays open', async () => {
+    const page = await openStream();
+    await nextEvent(page);
+    await nextEvent(page);
+    const watch = await openStream('agent');
+    const status = (await nextEvent(page))?.data;
+    await nextEvent(page);
+
+    for (const as of ['author', 'anna', 'agent']) {
+      expect(await agentOfReview(as)).toEqual({ watching: true, since: status?.since });
+    }
+
+    await watch.close();
+    await nextEvent(page);
+    expect(await agentOfReview('anna')).toMatchObject({ watching: false });
+  });
+});
+
 describe('POST /api/v1/reviews/{id}/close', () => {
   it("closes the review for the author's agent", async () => {
     const response = await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
