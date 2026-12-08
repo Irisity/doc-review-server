@@ -1,6 +1,6 @@
 ---
 name: doc-review
-description: Publish markdown documents to the author's doc-review server for review in a browser, watch the review, and answer each comment sent to the agent as it arrives. Edits and publishes the documents only when the author asks for an update. Use when the author asks for a review of a document, plan, design note or analysis, or asks to continue, watch, update or close a doc-review review.
+description: Publish markdown documents to the author's doc-review server for review in a browser, watch the review, and answer each comment sent to the agent as it arrives. Edits and publishes the documents only when the author asks for an update. Use when the author asks for a review of a document, plan, design note or analysis, when you changed a markdown document and show it to the author, or when the author asks to continue, watch, update or close a doc-review review.
 ---
 
 # Review markdown documents with doc-review
@@ -24,6 +24,28 @@ Print the review's link from the output, then start watching.
 To resume a review in a new session, watch or wait on one of its files, such as
 `doc-review watch docs/plan.md`. Never publish to learn a review's id, because that publishes edits
 the author has not approved.
+
+## Show your own changes
+
+When you change a markdown document and show it to the author, publish the file as it was before
+your changes first, then publish your changes. Reviewers then read your changes as a diff. A file
+that you created has no earlier version, so publish it once.
+
+1. Publish the earlier version before your first edit, from the file's own path, because the path
+   names the document: `doc-review publish --title "<title>" docs/plan.md`. Note the review's id
+   from the output. `publish` skips a file that already matches its latest revision, and that is
+   fine.
+2. When you already edited the file, copy your version to a file outside the repository, and write
+   the earlier version into the file to publish it. Take the earlier version from git, such as
+   `git show HEAD:docs/plan.md`, only when the file had no uncommitted changes before yours. Then
+   put your version back. When you cannot recover the earlier version, publish only your changes,
+   and tell the author why.
+3. Publish your changes with a note that says what you changed:
+   `doc-review publish --review <id> --note "<note>" docs/plan.md`.
+
+Publish several files together in each step. An update of a review, as described under
+[Update the documents](#update-the-documents), needs none of these steps, because the review
+already holds the earlier version.
 
 ## Watch
 
