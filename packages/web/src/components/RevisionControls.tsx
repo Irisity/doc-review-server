@@ -38,26 +38,35 @@ export function RevisionControls({
     );
   }
   return (
-    <div role="group" aria-label="Revisions compared" className="flex items-center gap-2">
-      <span>Compare</span>
-      <RevisionPicker
-        revisions={revisions}
-        current={comparison.from}
-        now={now}
-        side="Older revision"
-        unavailable={(n) => n >= comparison.to}
-        onPick={(from) => onCompare({ from, to: comparison.to })}
-      />
-      <span>with</span>
-      <RevisionPicker
-        revisions={revisions}
-        current={comparison.to}
-        now={now}
-        side="Newer revision"
-        unavailable={(n) => n <= 1}
-        // Picking a newer side at or before the older one moves the older side back.
-        onPick={(to) => onCompare({ from: Math.min(comparison.from, to - 1), to })}
-      />
+    // A narrow window wraps the newer side under the older one.
+    <div
+      role="group"
+      aria-label="Revisions compared"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2.5"
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span>Compare</span>
+        <RevisionPicker
+          revisions={revisions}
+          current={comparison.from}
+          now={now}
+          side="Older revision"
+          unavailable={(n) => n >= comparison.to}
+          onPick={(from) => onCompare({ from, to: comparison.to })}
+        />
+      </span>
+      <span className="flex min-w-0 items-center gap-2">
+        <span>with</span>
+        <RevisionPicker
+          revisions={revisions}
+          current={comparison.to}
+          now={now}
+          side="Newer revision"
+          unavailable={(n) => n <= 1}
+          // Picking a newer side at or before the older one moves the older side back.
+          onPick={(to) => onCompare({ from: Math.min(comparison.from, to - 1), to })}
+        />
+      </span>
     </div>
   );
 }

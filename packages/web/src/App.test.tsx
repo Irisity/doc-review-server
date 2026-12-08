@@ -450,6 +450,17 @@ describe('the review page', () => {
     expect(screen.getByRole('complementary', { name: 'Documents and outline' })).toBeTruthy();
   });
 
+  it("moves the focus past the side panel to the document's name", async () => {
+    openPage('/r/r1');
+    await screen.findByRole('heading', { name: 'Phases' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Skip to the document' }));
+
+    expect(window.document.activeElement).toBe(
+      screen.getByRole('heading', { name: 'org/server / .docs / plans / m2.md' }),
+    );
+  });
+
   it('says so when the server cannot be reached', async () => {
     window.history.replaceState(null, '', '/r/r1');
     const unreachable = vi.fn(async () => {

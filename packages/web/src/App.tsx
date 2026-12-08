@@ -18,6 +18,7 @@ import { NEW_COMMENT_ID, useMarginLayout } from './hooks/useMarginLayout';
 import { useReviewEvents, type EventStreamConstructor } from './hooks/useReviewEvents';
 import { useRevision, type RevisionCache } from './hooks/useRevision';
 import { useSelection } from './hooks/useSelection';
+import { StickyHeightsProbe, useStickyHeights } from './hooks/useStickyHeights';
 import { buildAddress, parseAddress, type PageAddress } from './lib/address';
 import {
   ApiError,
@@ -89,7 +90,9 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
   const [headings, setHeadings] = useState<TocHeading[]>([]);
   const [panelOpen, setPanelOpen] = useState(true);
   const display = useDisplaySettings();
-  const activeHeading = useActiveHeading(headings);
+  const { setTopBar, setDocumentHeader, measure, stickyHeight } = useStickyHeights();
+  const activeHeading = useActiveHeading(headings, stickyHeight);
+  const documentHeading = useRef<HTMLHeadingElement | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [loadedComments, setComments] = useState<Loaded<CommentThread[]> | null>(null);
   const [showResolved, setShowResolved] = useState(false);
@@ -576,6 +579,9 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     await reloadReview();
   };
   const changeCount = diff?.diff.changes ?? 0;
+  // The rail is empty when it has no thread to show and no comment being written.
+  const railEmpty =
+    comments?.state !== 'failed' && onRevision.anchored.length === 0 && !(commenting && selection);
   const openHere =
     onRevision.anchored.filter((t) => t.thread.state === 'open').length +
     onRevision.orphaned.filter((t) => t.thread.state === 'open').length;
@@ -592,8 +598,20 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     <DraftsContext.Provider value={drafts}>
       <AgentProgressContext.Provider value={agentProgress}>
         <div className="min-h-screen bg-page text-ink text-sm">
-          <header className="sticky top-0 z-10 bg-page border-b border-line">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-2.5 border-b border-line-soft">
+          {/* The top bar holds what applies to the whole review. What applies to
+            the document in view sits in the document's own header, at the top
+            of the card that holds the document. */}
+          <header ref={setTopBar} className="sticky top-0 z-20 bg-page border-b border-line">
+            {/* The side panel comes before the document in the tab order, and a
+              long outline puts many stops in front of the document's controls. */}
+            <button
+              type="button"
+              onClick={() => documentHeading.current?.focus()}
+              className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-30 focus:px-3 focus:py-1.5 focus:rounded-md focus:border focus:border-line-input focus:bg-surface focus:text-link"
+            >
+              Skip to the document
+            </button>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-2.5">
               <button
                 type="button"
                 aria-label={panelOpen ? 'Hide the side panel' : 'Show the side panel'}
@@ -667,113 +685,6 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                 )}
               </div>
             </div>
-            {/* The diff switch opens the bar, beside the revision pickers it changes,
-              and Mark as reviewed keeps a fixed size at the right end. What changes
-              with the document or the view sits between them, so neither control
-              moves when the reader switches documents or turns the diff on. Both
-              stay at the top when a narrow window wraps the middle. */}
-            <div className="flex items-start gap-4 px-5 py-2 bg-page-alt">
-              <div className="flex-none">
-                <DiffSwitch
-                  on={comparison !== null}
-                  revisionCount={document.revisions.length}
-                  onToggle={toggleDiff}
-                />
-              </div>
-              <div className="flex flex-1 min-w-0 flex-wrap items-center gap-x-4 gap-y-2.5">
-                <RevisionControls
-                  revisions={document.revisions}
-                  reading={reading}
-                  comparison={comparison}
-                  now={now}
-                  onRead={(picked) => show({ revision: picked }, null)}
-                  onCompare={showComparison}
-                />
-                {comparison && diff && (
-                  <span className="flex items-center gap-1.5 text-[13px]">
-                    <span className="text-muted">
-                      {changeCount === 0
-                        ? `Revisions ${comparison.from} and ${comparison.to} read the same.`
-                        : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
-                    </span>
-                    {changeCount > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="Previous change"
-                          onClick={() =>
-                            setScrollTarget({ change: previousChange(scrollTarget, changeCount) })
-                          }
-                          className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Next change"
-                          onClick={() =>
-                            setScrollTarget({ change: nextChange(scrollTarget, changeCount) })
-                          }
-                          className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
-                        >
-                          ↓
-                        </button>
-                      </>
-                    )}
-                  </span>
-                )}
-                {comments?.state === 'ready' && (
-                  <span className="text-muted text-[13px]">
-                    {openHere} open {openHere === 1 ? 'comment' : 'comments'}
-                  </span>
-                )}
-                {resolvedHere > 0 && (
-                  <button
-                    type="button"
-                    aria-pressed={showResolved}
-                    onClick={() => setShowResolved(!showResolved)}
-                    className="text-link text-[13px] underline"
-                  >
-                    {showResolved ? 'Hide resolved' : `Show resolved (${resolvedHere})`}
-                  </button>
-                )}
-                {reading !== latest && !comparison && !banner && (
-                  <span className="text-muted">
-                    You're reading an older revision.{' '}
-                    <button
-                      type="button"
-                      className="text-link font-semibold underline"
-                      onClick={() =>
-                        navigate({
-                          reviewId: address.reviewId,
-                          documentId: document.id,
-                          revision: latest,
-                        })
-                      }
-                    >
-                      Go to the latest revision
-                    </button>
-                  </span>
-                )}
-              </div>
-              {me && (
-                <div className="flex-none">
-                  <MarkReviewed
-                    revision={reading}
-                    reviewed={isReviewed(document, reading)}
-                    readOnly={readOnly}
-                    onMark={markRevision}
-                  />
-                </div>
-              )}
-            </div>
-            {banner && (
-              <RevisionBanner
-                banner={banner}
-                onAction={onBannerAction}
-                onDismiss={() => setDismissedBanner(bannerKey)}
-              />
-            )}
             {readOnly && (
               <p className="m-0 px-5 py-2 border-t border-line-soft bg-closed-bg text-closed-ink">
                 This review is closed. You can still read it, but nobody can add or change comments.
@@ -800,7 +711,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
             {panelOpen && (
               <aside
                 aria-label="Documents and outline"
-                className="sticky top-[110px] flex-none w-[280px] max-h-[calc(100vh-110px)] overflow-y-auto px-3 pt-4 pb-6 flex flex-col gap-4"
+                className="sticky top-[var(--top-bar-height)] flex-none w-[280px] max-h-[calc(100vh-var(--top-bar-height))] overflow-y-auto px-3 pt-4 pb-6 flex flex-col gap-4"
               >
                 <section aria-labelledby="doc-review:documents-heading">
                   <h2
@@ -837,136 +748,281 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
               </aside>
             )}
 
-            <main
-              className={`flex-1 min-w-0 px-10 pt-6 pb-16 ${panelOpen ? 'border-l border-line-soft' : ''}`}
-            >
-              <div ref={setPage} className="flex items-start justify-center gap-8">
-                <div className="w-full max-w-[760px] min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-6 text-[13px] text-muted">
-                    <span className="min-w-0 break-all">
-                      {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
-                      <span className="font-semibold text-ink">{name}</span>
-                    </span>
-                    <span className="ml-auto flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label="Previous document"
-                        disabled={!previous}
-                        onClick={() => previous && openDocument(previous.id)}
-                        className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+            <main className="flex-1 min-w-0 px-6 pt-5 pb-16">
+              {/* The document's card. Its header sticks below the top bar, so the
+                document's name and its controls stay in view, and it keeps the
+                banner about newer revisions with them. */}
+              <section
+                aria-labelledby="doc-review:document-heading"
+                className="mx-auto max-w-[1200px] rounded-lg border border-line"
+              >
+                <div
+                  ref={setDocumentHeader}
+                  className="sticky top-[var(--top-bar-height)] z-10 rounded-t-lg border-b border-line bg-page-alt"
+                >
+                  <div className="flex flex-col gap-2 px-5 py-2.5">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted">
+                      <h2
+                        ref={documentHeading}
+                        id="doc-review:document-heading"
+                        tabIndex={-1}
+                        className="m-0 min-w-0 break-all text-[13px] font-normal"
                       >
-                        ‹
-                      </button>
-                      <span className="px-1">
-                        Document {position + 1} of {documents.length}
+                        {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
+                        <span className="text-[15px] font-semibold text-ink">{name}</span>
+                      </h2>
+                      <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+                        {comments?.state === 'ready' && (
+                          <span>
+                            {openHere} open {openHere === 1 ? 'comment' : 'comments'}
+                          </span>
+                        )}
+                        {resolvedHere > 0 && (
+                          <button
+                            type="button"
+                            aria-pressed={showResolved}
+                            onClick={() => setShowResolved(!showResolved)}
+                            className="text-link underline"
+                          >
+                            {showResolved ? 'Hide resolved' : `Show resolved (${resolvedHere})`}
+                          </button>
+                        )}
+                        <span className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label="Previous document"
+                            disabled={!previous}
+                            onClick={() => previous && openDocument(previous.id)}
+                            className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                          >
+                            ‹
+                          </button>
+                          <span className="px-1">
+                            Document {position + 1} of {documents.length}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Next document"
+                            disabled={!next}
+                            onClick={() => next && openDocument(next.id)}
+                            className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                          >
+                            ›
+                          </button>
+                        </span>
                       </span>
-                      <button
-                        type="button"
-                        aria-label="Next document"
-                        disabled={!next}
-                        onClick={() => next && openDocument(next.id)}
-                        className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
-                      >
-                        ›
-                      </button>
-                    </span>
-                  </div>
-                  {revision?.state === 'failed' ? (
-                    <div
-                      role="alert"
-                      className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
-                    >
-                      <p className="m-0">{revision.error}</p>
-                      {reading !== latest && !comparison && (
-                        <button
-                          type="button"
-                          className="mt-2 font-semibold underline"
-                          onClick={() =>
-                            navigate({
-                              reviewId: address.reviewId,
-                              documentId: document.id,
-                              revision: latest,
-                            })
-                          }
-                        >
-                          Go to the latest revision
-                        </button>
+                    </div>
+                    {/* The diff switch opens the row, beside the revision pickers it
+                      changes, and Mark as reviewed keeps a fixed size at the right end.
+                      What changes with the view sits between them, so neither control
+                      moves when the reader turns the diff on. Both stay at the top when
+                      a narrow window wraps the middle. A window too narrow for the
+                      middle's minimum width moves Mark as reviewed to a row of its own. */}
+                    <div className="flex flex-wrap items-start gap-x-4 gap-y-2.5">
+                      <div className="flex-none">
+                        <DiffSwitch
+                          on={comparison !== null}
+                          revisionCount={document.revisions.length}
+                          onToggle={toggleDiff}
+                        />
+                      </div>
+                      <div className="flex flex-1 min-w-[13rem] flex-wrap items-center gap-x-4 gap-y-2.5">
+                        <RevisionControls
+                          revisions={document.revisions}
+                          reading={reading}
+                          comparison={comparison}
+                          now={now}
+                          onRead={(picked) => show({ revision: picked }, null)}
+                          onCompare={showComparison}
+                        />
+                        {comparison && diff && (
+                          <span className="flex items-center gap-1.5 text-[13px]">
+                            <span className="text-muted">
+                              {changeCount === 0
+                                ? `Revisions ${comparison.from} and ${comparison.to} read the same.`
+                                : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
+                            </span>
+                            {changeCount > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  aria-label="Previous change"
+                                  onClick={() =>
+                                    setScrollTarget({
+                                      change: previousChange(scrollTarget, changeCount),
+                                    })
+                                  }
+                                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Next change"
+                                  onClick={() =>
+                                    setScrollTarget({
+                                      change: nextChange(scrollTarget, changeCount),
+                                    })
+                                  }
+                                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
+                                >
+                                  ↓
+                                </button>
+                              </>
+                            )}
+                          </span>
+                        )}
+                        {reading !== latest && !comparison && !banner && (
+                          <span className="text-muted">
+                            You're reading an older revision.{' '}
+                            <button
+                              type="button"
+                              className="text-link font-semibold underline"
+                              onClick={() =>
+                                navigate({
+                                  reviewId: address.reviewId,
+                                  documentId: document.id,
+                                  revision: latest,
+                                })
+                              }
+                            >
+                              Go to the latest revision
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                      {me && (
+                        <div className="flex-none ml-auto">
+                          <MarkReviewed
+                            revision={reading}
+                            reviewed={isReviewed(document, reading)}
+                            readOnly={readOnly}
+                            onMark={markRevision}
+                          />
+                        </div>
                       )}
                     </div>
-                  ) : comparison && olderRevision?.state === 'failed' ? (
-                    <div
-                      role="alert"
-                      className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
-                    >
-                      <p className="m-0">{olderRevision.error}</p>
-                      <button
-                        type="button"
-                        className="mt-2 font-semibold underline"
-                        onClick={() => show({ revision: comparison.to }, null)}
-                      >
-                        Show revision {comparison.to} without changes
-                      </button>
-                    </div>
-                  ) : shownRevision && (!comparison || diff) ? (
-                    <DocumentView
-                      html={html}
-                      diff={diff}
-                      source={shownRevision.content}
-                      theme={display.theme}
-                      scrollTarget={scrollTarget}
-                      onHeadings={setHeadings}
-                      onLocalLink={onLocalLink}
-                      articleRef={articleRef}
-                      highlights={highlights}
-                      selection={selectionHighlight}
-                      activeThreadId={activeThreadId}
-                      onHighlightClick={setActiveThreadId}
-                      onPainted={onPainted}
+                  </div>
+                  {banner && (
+                    <RevisionBanner
+                      banner={banner}
+                      onAction={onBannerAction}
+                      onDismiss={() => setDismissedBanner(bannerKey)}
                     />
-                  ) : (
-                    <p className="text-muted">Loading the document…</p>
-                  )}
-                  {shownRevision && (
-                    <OrphanedThreads threads={onRevision.orphaned} {...threadProps} />
                   )}
                 </div>
-                {shownRevision && (
-                  <aside aria-label="Comments" className="flex-none w-[320px]">
-                    {comments?.state === 'failed' ? (
-                      <p className="m-0 px-3 py-2.5 rounded-md border border-notice-line bg-notice-bg text-notice-ink text-[13px]">
-                        The comments can't be shown. {comments.error}
-                      </p>
-                    ) : (
-                      <CommentsRail
-                        layout={layout}
-                        threads={onRevision.anchored}
-                        unpainted={unpainted}
-                        {...threadProps}
-                        newComment={
-                          commenting &&
-                          selection && (
-                            <div className="flex flex-col gap-2.5">
-                              <blockquote className="m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words">
-                                {selection.text}
-                              </blockquote>
-                              <CommentForm
-                                key={newCommentKey}
-                                draftKey={`new:${newCommentKey}`}
-                                label="New comment"
-                                submitLabel="Comment"
-                                initialSendToAgent
-                                onStartTyping={lockSelection}
-                                onSubmit={postThread}
-                                onCancel={clearSelection}
-                              />
-                            </div>
-                          )
-                        }
-                      />
+                {/* After the header and before the document, so the header's
+                  height is measured before the document scrolls. */}
+                <StickyHeightsProbe measure={measure} />
+                <div className="below-sticky-bars px-10 pt-6 pb-10">
+                  <div ref={setPage} className="@container flex items-start justify-center gap-8">
+                    <div className="w-full max-w-[760px] min-w-0">
+                      {revision?.state === 'failed' ? (
+                        <div
+                          role="alert"
+                          className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
+                        >
+                          <p className="m-0">{revision.error}</p>
+                          {reading !== latest && !comparison && (
+                            <button
+                              type="button"
+                              className="mt-2 font-semibold underline"
+                              onClick={() =>
+                                navigate({
+                                  reviewId: address.reviewId,
+                                  documentId: document.id,
+                                  revision: latest,
+                                })
+                              }
+                            >
+                              Go to the latest revision
+                            </button>
+                          )}
+                        </div>
+                      ) : comparison && olderRevision?.state === 'failed' ? (
+                        <div
+                          role="alert"
+                          className="p-4 rounded-md border border-notice-line bg-notice-bg text-notice-ink"
+                        >
+                          <p className="m-0">{olderRevision.error}</p>
+                          <button
+                            type="button"
+                            className="mt-2 font-semibold underline"
+                            onClick={() => show({ revision: comparison.to }, null)}
+                          >
+                            Show revision {comparison.to} without changes
+                          </button>
+                        </div>
+                      ) : shownRevision && (!comparison || diff) ? (
+                        <DocumentView
+                          html={html}
+                          diff={diff}
+                          source={shownRevision.content}
+                          theme={display.theme}
+                          scrollTarget={scrollTarget}
+                          onHeadings={setHeadings}
+                          onLocalLink={onLocalLink}
+                          articleRef={articleRef}
+                          highlights={highlights}
+                          selection={selectionHighlight}
+                          activeThreadId={activeThreadId}
+                          onHighlightClick={setActiveThreadId}
+                          onPainted={onPainted}
+                        />
+                      ) : (
+                        <p className="text-muted">Loading the document…</p>
+                      )}
+                      {shownRevision && (
+                        <OrphanedThreads threads={onRevision.orphaned} {...threadProps} />
+                      )}
+                    </div>
+                    {shownRevision && (
+                      // An empty rail gives its width to the text when keeping it would
+                      // squeeze the text under 600px, which takes a page under 952px.
+                      // A wider page keeps the rail's space, so the text doesn't move
+                      // when the first comment opens. In a narrower one, the text
+                      // narrows when a selection opens the comment form.
+                      <aside
+                        aria-label="Comments"
+                        className={`flex-none w-[320px] ${railEmpty ? 'hidden @min-[952px]:block' : ''}`}
+                      >
+                        {comments?.state === 'failed' ? (
+                          <p className="m-0 px-3 py-2.5 rounded-md border border-notice-line bg-notice-bg text-notice-ink text-[13px]">
+                            The comments can't be shown. {comments.error}
+                          </p>
+                        ) : (
+                          <CommentsRail
+                            layout={layout}
+                            threads={onRevision.anchored}
+                            unpainted={unpainted}
+                            {...threadProps}
+                            newComment={
+                              commenting &&
+                              selection && (
+                                <div className="flex flex-col gap-2.5">
+                                  <blockquote className="m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words">
+                                    {selection.text}
+                                  </blockquote>
+                                  <CommentForm
+                                    key={newCommentKey}
+                                    draftKey={`new:${newCommentKey}`}
+                                    label="New comment"
+                                    submitLabel="Comment"
+                                    initialSendToAgent
+                                    onStartTyping={lockSelection}
+                                    onSubmit={postThread}
+                                    onCancel={clearSelection}
+                                  />
+                                </div>
+                              )
+                            }
+                          />
+                        )}
+                      </aside>
                     )}
-                  </aside>
-                )}
-              </div>
+                  </div>
+                </div>
+              </section>
             </main>
           </div>
         </div>

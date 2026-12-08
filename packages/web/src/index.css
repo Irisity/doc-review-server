@@ -33,6 +33,10 @@
 }
 
 :root {
+  /* The heights of the sticky bars. useStickyHeights measures them once the
+     page has painted, and these values cover the first paint. */
+  --top-bar-height: 57px;
+  --sticky-height: 150px;
   color-scheme: light;
   --page: #ffffff;
   --page-alt: #f7f8fa;
@@ -209,10 +213,16 @@ body {
   content: none;
 }
 .doc-prose :where(h1, h2, h3, h4, h5, h6) {
-  scroll-margin-top: 7rem;
+  scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
 }
 .doc-prose :where([data-src-start]) {
-  scroll-margin-top: 7rem;
+  scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
+}
+/* The browser scrolls a control it focuses into view, and the sticky bars
+   would cover one that lands at the window's top. The rule leaves out the
+   sticky header itself, where a margin would scroll the page. */
+.below-sticky-bars :where(a, button, input, select, textarea, [tabindex]) {
+  scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
 }
 
 /* Highlighted code. */
@@ -371,5 +381,5 @@ body {
   text-decoration: line-through;
 }
 .doc-prose [data-diff-change] {
-  scroll-margin-top: 7rem;
+  scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
 }

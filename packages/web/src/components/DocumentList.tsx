@@ -33,8 +33,13 @@ export function DocumentList({ documents, currentId, openCounts, onOpen }: Props
                     title={`${document.repository} ${document.path}`}
                     aria-current={current ? 'page' : undefined}
                     onClick={() => onOpen(document.id)}
-                    className={`w-full flex items-baseline gap-1.5 px-2 py-[5px] rounded text-left ${
-                      current ? 'bg-accent-soft text-link' : 'text-ink hover:bg-page-alt'
+                    // The open document wears the colours of the document card's
+                    // header, with an accent bar, so the entry reads as the tab
+                    // that the card belongs to.
+                    className={`w-full flex items-baseline gap-1.5 px-2 py-[5px] rounded text-left text-ink ${
+                      current
+                        ? 'bg-page-alt ring-1 ring-inset ring-line shadow-[inset_3px_0_0_var(--primary)]'
+                        : 'hover:bg-page-alt'
                     }`}
                   >
                     <span className="truncate">

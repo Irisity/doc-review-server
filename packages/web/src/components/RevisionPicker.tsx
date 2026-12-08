@@ -41,7 +41,8 @@ export function RevisionPicker({ revisions, current, now, onPick, side, unavaila
           {side ? `Revision ${current}` : `Revision ${current} of ${latest}`}
         </span>
         {shown && (
-          <span className="text-muted whitespace-nowrap">
+          // A narrow window cuts the time short before the picker overflows.
+          <span className="min-w-0 text-muted whitespace-nowrap truncate">
             {formatRevisionTime(shown.publishedAt, now)}
           </span>
         )}

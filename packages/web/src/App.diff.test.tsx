@@ -220,6 +220,22 @@ describe('Mark as reviewed on the review page', () => {
   });
 });
 
+describe("the document's card", () => {
+  it('holds the controls for the document in view and the banner, apart from the top bar', async () => {
+    await openPage(fakeServer({ revisions: 3, checkpoint: 1 }));
+
+    const card = within(screen.getByRole('region', { name: 'org/server / plan.md' }));
+    expect(card.getByRole('switch', { name: 'Show changes' })).toBeTruthy();
+    expect(card.getByRole('button', { name: /Revision 3 of 3/ })).toBeTruthy();
+    expect(card.getByRole('button', { name: 'Mark as reviewed' })).toBeTruthy();
+    expect(card.getByRole('status', { name: 'Newer revisions' })).toBeTruthy();
+    expect(card.getByRole('article', { name: 'Document' })).toBeTruthy();
+    const topBar = within(screen.getByRole('banner'));
+    expect(topBar.queryByRole('switch')).toBeNull();
+    expect(topBar.queryByRole('button', { name: 'Mark as reviewed' })).toBeNull();
+  });
+});
+
 describe('the banner about newer revisions', () => {
   it('counts the revisions since the checkpoint and offers their diff', async () => {
     await openPage(fakeServer({ revisions: 3, checkpoint: 1 }));

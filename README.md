@@ -67,8 +67,8 @@ running, the command starts one in the background and prints the path of its log
 
 Open the review link in a browser to read the review. The page opens the review's first document
 at its latest revision. The left panel lists the review's documents and the outline of the one you
-are reading, and the top bar lets you pick an older revision. **Display** in the top bar sets the
-font and a light, dark or system theme, and the browser keeps your choice.
+are reading. The header above the document lets you pick an older revision. **Display** in the top
+bar sets the font and a light, dark or system theme, and the browser keeps your choice.
 
 To comment, select text in the document, or a label in a diagram, and write the comment in the card
 that opens beside it. **Send to agent** decides whether the agent receives it. Each thread shows
@@ -77,12 +77,13 @@ delete your own comment until someone replies after it. When a new revision move
 changed text, its card shows the text it was first made on. A comment whose text is gone is listed
 under the document. The document list counts each document's open threads.
 
-**Show changes** in the top bar shows what changed between two revisions. Changed words show in
-place, with removed words struck through. By default the diff starts at the revision you last
-marked as reviewed. Click **Mark as reviewed** when you finish a revision of a document, so your
-next diff starts there. The click also tells the agent. A banner says when newer revisions arrive,
-and it never replaces the text you are reading. The document list marks each document you have
-reviewed up to its latest revision, and shows "New" on one with revisions after your last review.
+**Show changes** in the header above the document shows what changed between two revisions.
+Changed words show in place, with removed words struck through. By default the diff starts at the
+revision you last marked as reviewed. Click **Mark as reviewed** when you finish a revision of a
+document, so your next diff starts there. The click also tells the agent. A banner says when newer
+revisions arrive, and it never replaces the text you are reading. The document list marks each
+document you have reviewed up to its latest revision, and shows "New" on one with revisions after
+your last review.
 
 The page updates as the review changes, such as when the agent replies. The top bar shows whether
 the agent is watching the review, and since when. A thread that waits for the agent says whether

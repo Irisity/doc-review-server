@@ -560,15 +560,18 @@ lines. The word diff highlights the 10 characters of "work" and "writes".
 
 ### What a reviewer sees
 
-The page puts every action in a top bar of two rows. The first row holds
-what applies to the whole review, such as the review's title and
-**Display**. In an [owner browser](#sign-in-and-identity) it also holds
-**Update the docs**, and **Close review** in a ⋯ menu. The second row holds what applies to the
-document in view, such as the revision picker, the diff switch and **Mark as
-reviewed**. A left panel, which the reviewer can hide, lists the review's
-documents above the outline of the document in view.
-[The mockup](https://claude.ai/artifact/BNHMBUKxWELkqwy8Wdgugx) shows the
-layout.
+The page has a top bar, a left panel, and a card that holds the document in
+view. The top bar holds what applies to the whole review, such as the
+review's title and **Display**. In an [owner browser](#sign-in-and-identity)
+it also holds **Update the docs**, and **Close review** in a ⋯ menu. The left
+panel, which the reviewer can hide, lists the review's documents above the
+outline of the document in view.
+
+The card's header names the document in view and holds what applies to it,
+such as the revision picker, the diff switch and **Mark as reviewed**. The
+document list marks the document in view in the colours of the card's header,
+so the entry reads as the card's tab. The top bar and the card's header stay
+at the top of the window while the reviewer scrolls.
 
 These rules decide what a reviewer sees:
 
@@ -583,8 +586,8 @@ These rules decide what a reviewer sees:
   reviewed, such as the newer side of an older diff, keeps the "new" badge
   and gets no check until they mark the latest revision. Each entry also
   counts the document's open threads.
-- Buttons above the text step to the previous and next document in the
-  list's order, and say which document of how many is in view.
+- Buttons in the card's header step to the previous and next document in
+  the list's order, and say which document of how many is in view.
 - A revision picker shows the revision in view. Each entry shows the
   revision number, time and the agent's change note.
 - A comment from the agent shows "Agent" as its author. The agent acts
@@ -614,10 +617,10 @@ These rules decide what a reviewer sees:
   already reviewed the revision in view therefore sees what it changed.
 - A document with only one revision has nothing to compare, so the diff
   switch stays off until a second revision arrives.
-- When revisions newer than the reviewer's checkpoint exist, a banner says
-  how many there are and offers the diff. A revision that arrives while
-  the reviewer reads is always newer than their checkpoint, so it shows the
-  banner too. A reviewer without a checkpoint sees the banner only once a
+- When revisions newer than the reviewer's checkpoint exist, a banner at
+  the foot of the card's header says how many there are and offers the
+  diff. A revision that arrives while the reviewer reads is always newer
+  than their checkpoint, so it shows the banner too. A reviewer without a checkpoint sees the banner only once a
   revision arrives while they read. The page shows only this one banner,
   and the rules below add to what it offers.
 - **Mark as reviewed** applies to the document in view. A review with
