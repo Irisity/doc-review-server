@@ -62,7 +62,7 @@ export function MarkReviewed({ revision, reviewed, readOnly, onMark }: Props) {
           disabled={readOnly || sending}
           title={`Records that you finished revision ${revision}, and tells the agent.`}
           onClick={() => void mark()}
-          className="w-[10.5rem] px-3 py-1.5 rounded-md border border-primary bg-primary text-white font-semibold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+          className="w-[10.5rem] px-3 py-1.5 rounded-md border border-line-input bg-grey-bg text-ink font-semibold whitespace-nowrap enabled:hover:bg-grey-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
         >
           Mark as reviewed
         </button>

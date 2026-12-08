@@ -17,6 +17,8 @@
   --color-muted: var(--muted);
   --color-link: var(--link);
   --color-primary: var(--primary);
+  --color-grey-bg: var(--grey-bg);
+  --color-grey-bg-hover: var(--grey-bg-hover);
   --color-accent-soft: var(--accent-soft);
   --color-accent-line: var(--accent-line);
   --color-open-bg: var(--open-bg);
@@ -50,6 +52,9 @@
   --muted: #4c5866;
   --link: #1a5fd0;
   --primary: #1a5fd0;
+  /* A grey button, for an action that shouldn't draw the eye like a blue one. */
+  --grey-bg: #e3e6ea;
+  --grey-bg-hover: #d0d5db;
   --accent-soft: #eaf1fd;
   --accent-line: #c9d7f2;
   --open-bg: #e7f5ec;
@@ -104,6 +109,8 @@
   --muted: #9aa5b1;
   --link: #7fb2ff;
   --primary: #2f6fdb;
+  --grey-bg: #2c333c;
+  --grey-bg-hover: #3a434e;
   --accent-soft: #1b2b45;
   --accent-line: #2e4c7c;
   --open-bg: #133220;
