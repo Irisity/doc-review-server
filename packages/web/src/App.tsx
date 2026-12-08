@@ -323,6 +323,9 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
         : null,
     [commenting, selection],
   );
+  // Names the selection the new-comment form is on, so a new selection gets a
+  // new form and the rail knows when the form has moved to it.
+  const newCommentKey = commenting && selection ? `${selection.offset}:${selection.text}` : null;
   const railIds = useMemo(
     () => [...(commenting ? [NEW_COMMENT_ID] : []), ...onRevision.anchored.map((t) => t.thread.id)],
     [commenting, onRevision],
@@ -332,6 +335,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     railIds,
     commenting ? NEW_COMMENT_ID : activeThreadId,
     paintTick,
+    newCommentKey,
   );
 
   const onPainted = useCallback((next: ReadonlySet<string>) => {
@@ -946,12 +950,11 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                                 {selection.text}
                               </blockquote>
                               <CommentForm
-                                key={`${selection.offset}:${selection.text}`}
-                                draftKey={`new:${selection.offset}:${selection.text}`}
+                                key={newCommentKey}
+                                draftKey={`new:${newCommentKey}`}
                                 label="New comment"
                                 submitLabel="Comment"
                                 initialSendToAgent
-                                autoFocus
                                 onStartTyping={lockSelection}
                                 onSubmit={postThread}
                                 onCancel={clearSelection}

@@ -216,7 +216,8 @@ Each entry names the md-redline code first and this repository's copy second.
     refs and comments. It drops the unused scroll ref, the `active` switch and
     `orphanIds`.
   - It measures the highlight of the selection being commented on as one more
-    card, under `NEW_COMMENT_ID`.
+    card, under `NEW_COMMENT_ID`. It takes a key that names that selection,
+    and reports whether the measurement belongs to it.
   - It turns off one React hooks lint rule on the line that stores the
     measured positions, which come from the painted DOM.
   - Its comments describe doc-review's page.
@@ -240,7 +241,10 @@ Each entry names the md-redline code first and this repository's copy second.
     Resolve or Reopen.
   - `CommentsRail` keeps md-redline's anchored cards, which sit at the tops
     that `useMarginLayout` gives and stay hidden until measured. It drops the
-    list density, bulk actions and the empty-gutter handling.
+    list density, bulk actions and the empty-gutter handling. It adds the
+    new-comment form, which stays hidden until it sits beside its selection.
+    The rail then focuses the form's field without scrolling, and scrolls only
+    as far as it takes to show the whole form.
 - `normalizeHostname` and the Host, `Sec-Fetch-Site` and JSON body checks in
   `server/index.ts` are `packages/server/src/checks.ts`. The copy has these
   changes:

@@ -51,6 +51,12 @@ export interface MarginLayout {
    */
   measuredIds: ReadonlySet<string>;
   anchorTops: Map<string, number>;
+  /**
+   * Whether the new-comment form's top comes from the selection that
+   * `newCommentKey` names. A new selection can replace an old one directly, and
+   * until the next measurement the form keeps the old selection's top.
+   */
+  newCommentPlaced: boolean;
   registerCardRef: (id: string, node: HTMLDivElement | null) => void;
   layerHeight: number;
 }
@@ -64,14 +70,18 @@ export interface MarginLayout {
  * top at the page's top, and its first child must be the document's column.
  * It is null while the page shows no document.
  * `paintTick` must change each time the document repaints its highlights.
+ * `newCommentKey` names the selection the new-comment form is on, and must
+ * change whenever the selection does. It is null while no form is open.
  */
 export function useMarginLayout(
   page: HTMLElement | null,
   ids: readonly string[],
   activeId: string | null,
   paintTick: number,
+  newCommentKey: string | null,
 ): MarginLayout {
   const [anchorTops, setAnchorTops] = useState<Map<string, number>>(new Map());
+  const [newCommentMeasuredFor, setNewCommentMeasuredFor] = useState<string | null>(null);
   const [heights, setHeights] = useState<Map<string, number>>(new Map());
   const cardNodes = useRef(new Map<string, HTMLDivElement>());
   const heightObserver = useRef<ResizeObserver | null>(null);
@@ -109,7 +119,12 @@ export function useMarginLayout(
       }
       return next;
     });
-  }, [page, ids, paintTick, remeasureTick]);
+    // The document paints the selection's highlight before this effect runs,
+    // so the measurement above belongs to the current selection. A selection
+    // the document could not highlight counts too, and its form stacks at the
+    // top.
+    setNewCommentMeasuredFor(newCommentKey);
+  }, [page, ids, paintTick, remeasureTick, newCommentKey]);
 
   // Diagrams arriving and images loading can shift prose height after the
   // paint signal already fired. Watch the prose column itself and bump a
@@ -200,5 +215,6 @@ export function useMarginLayout(
     return { tops: resolved, layerHeight: bottom + 24, measuredIds: measured };
   }, [ids, anchorTops, heights, activeId]);
 
-  return { tops, anchorTops, registerCardRef, layerHeight, measuredIds };
+  const newCommentPlaced = newCommentKey !== null && newCommentMeasuredFor === newCommentKey;
+  return { tops, anchorTops, newCommentPlaced, registerCardRef, layerHeight, measuredIds };
 }

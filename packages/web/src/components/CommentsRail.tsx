@@ -25,7 +25,7 @@
  * SOFTWARE.
  */
 
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { NEW_COMMENT_ID, type MarginLayout } from '../hooks/useMarginLayout';
 import type { Me } from '../lib/api';
 import type { ThreadOnRevision } from '../lib/comments';
@@ -43,7 +43,11 @@ interface Props {
   now: Date;
   actions: ThreadActions;
   onSelect: (threadId: string) => void;
-  /** The form for a new comment, which lines up with the selection it is on. */
+  /**
+   * The form for a new comment, which lines up with the selection it is on.
+   * The rail focuses its first text field once the form sits beside the
+   * selection, so the form must not take the focus itself.
+   */
   newComment: ReactNode | null;
 }
 
@@ -63,15 +67,30 @@ export function CommentsRail({
   onSelect,
   newComment,
 }: Props) {
+  const newCommentCard = useRef<HTMLDivElement | null>(null);
+
+  // The new-comment form takes the focus only once it sits beside its
+  // selection. A browser scrolls a field it focuses into view, and before the
+  // layout measures the selection, the form sits at the top of the rail or
+  // beside an earlier selection. Focusing it there would scroll the page away
+  // from the text the reader just selected. The rail then scrolls only as far
+  // as it takes to show the whole form.
+  useEffect(() => {
+    const card = newCommentCard.current;
+    if (!layout.newCommentPlaced || !card) return;
+    card.querySelector('textarea')?.focus({ preventScroll: true });
+    card.scrollIntoView({ block: 'nearest' });
+  }, [layout.newCommentPlaced]);
+
   if (threads.length === 0 && !newComment) return null;
 
-  // A thread card stays hidden until measured. An unmeasured card is placed
+  // A card stays hidden until it is placed. An unmeasured card is placed
   // against a 120px estimate, which is shorter than a real one, so it lands on
   // top of its neighbour and then jumps clear. `visibility` keeps it
-  // measurable while unpainted. It also waits for its highlight, or for the
-  // paint pass to report that it found none, so it doesn't stack at the top
-  // first. The new-comment form shows at once, because a hidden field can't
-  // take the focus.
+  // measurable while unpainted. A thread card also waits for its highlight, or
+  // for the paint pass to report that it found none, so it doesn't stack at the
+  // top first. The new-comment form waits for the layout to measure its
+  // selection.
   const placed = (id: string) =>
     layout.measuredIds.has(id) && (layout.anchorTops.has(id) || unpainted.has(id));
 
@@ -81,7 +100,8 @@ export function CommentsRail({
         <RailCard
           id={NEW_COMMENT_ID}
           layout={layout}
-          placed
+          placed={layout.newCommentPlaced}
+          nodeRef={newCommentCard}
           className="p-3 rounded-lg border border-line bg-surface shadow-md"
         >
           {newComment}
@@ -116,19 +136,25 @@ function RailCard({
   id,
   layout,
   placed,
+  nodeRef,
   className = '',
   children,
 }: {
   id: string;
   layout: MarginLayout;
   placed: boolean;
+  /** Receives the card's element, for a caller that acts on the card. */
+  nodeRef?: RefObject<HTMLDivElement | null>;
   className?: string;
   children: ReactNode;
 }) {
   const { registerCardRef } = layout;
   const ref = useCallback(
-    (node: HTMLDivElement | null) => registerCardRef(id, node),
-    [id, registerCardRef],
+    (node: HTMLDivElement | null) => {
+      if (nodeRef) nodeRef.current = node;
+      registerCardRef(id, node);
+    },
+    [id, registerCardRef, nodeRef],
   );
   return (
     <div

@@ -233,6 +233,26 @@ describe('comments on the review page', () => {
     await waitFor(() => expect(screen.queryByLabelText('New comment')).toBeNull());
   });
 
+  it('focuses the new comment field without letting the browser scroll to it', async () => {
+    // A browser scrolls a field it focuses into view. The form starts at the
+    // top of the rail, so a plain focus would scroll the page away from the
+    // selection before the form moves beside it.
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    try {
+      const server = fakeServer({});
+      await openPage(server);
+      select('New words');
+      const field = await screen.findByLabelText('New comment');
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      const fieldFocus = focus.mock.contexts.flatMap((element, i) =>
+        element === field ? [focus.mock.calls[i]] : [],
+      );
+      expect(fieldFocus).toEqual([[{ preventScroll: true }]]);
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
   it('sends the comment to the agent unticked when the reader unticks it', async () => {
     const server = fakeServer({});
     await openPage(server);
