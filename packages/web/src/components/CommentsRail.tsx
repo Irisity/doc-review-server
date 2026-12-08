@@ -119,6 +119,7 @@ export function CommentsRail({
             actions={actions}
             onSelect={onSelect}
             notFound={unpainted.has(thread.id)}
+            collapsible
           />
         </RailCard>
       ))}

@@ -205,7 +205,11 @@ Each entry names the md-redline code first and this repository's copy second.
     dropped code. Its theme tests use doc-review's property names, and it adds
     a test of `highlightWholeDiagram`.
 - `src/lib/margin-layout.ts` and its test are
-  `packages/web/src/lib/margin-layout.ts` and its test, unchanged.
+  `packages/web/src/lib/margin-layout.ts` and its test. The copy drops
+  `MAX_LIFT`, so the cards above the active card move up as far as the active
+  card needs to sit at its anchor. Its doc comment describes that. The test
+  drops its checks of the limit, and its test of the limit becomes a test that
+  the cards above move further than 96 pixels.
 - `src/lib/anchor-measure.ts` and its test are
   `packages/web/src/lib/anchor-measure.ts` and its test. The copy keeps only
   `measureAnchorTopsWithin` and rewrites its doc comment. The test drops the
@@ -233,18 +237,21 @@ Each entry names the md-redline code first and this repository's copy second.
     to another revision.
   - `CommentCard` drops md-redline's anchor repair, context menu, compact mode
     and resolve modes. It shows a comment's author, time and whether it went
-    to the agent, and renders its text as text.
+    to the agent, and renders its text as text. It can cut its text to three
+    lines, and it reports whether its edit form is open.
   - `ThreadCard` keeps the accessible name of md-redline's `ThreadCard`,
     "Comment by" the author "on" the quote. It takes the "Thread actions"
     group from md-redline's `CommentCard`. It shows the quote, the original
     quote when it differs, the anchor status, the replies, a reply form, and
-    Resolve or Reopen.
+    Resolve or Reopen. A card in the rail collapses while it isn't active, as
+    *The comment cards* in `docs/design.md` describes.
   - `CommentsRail` keeps md-redline's anchored cards, which sit at the tops
     that `useMarginLayout` gives and stay hidden until measured. It drops the
     list density, bulk actions and the empty-gutter handling. It adds the
     new-comment form, which stays hidden until it sits beside its selection.
     The rail then focuses the form's field without scrolling, and scrolls only
-    as far as it takes to show the whole form.
+    as far as it takes to show the whole form. It lets its thread cards
+    collapse.
 - `normalizeHostname` and the Host, `Sec-Fetch-Site` and JSON body checks in
   `server/index.ts` are `packages/server/src/checks.ts`. The copy has these
   changes:

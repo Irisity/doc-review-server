@@ -218,6 +218,7 @@ describe("the author's actions on the review page", () => {
     await openPage(server);
     // Edit shows on the reviewer's own comment once the page knows who reads.
     const card = await screen.findByRole('region', { name: /on "New words"/ });
+    fireEvent.click(card);
     await within(card).findByRole('button', { name: 'Edit' });
     expect(screen.queryByRole('button', { name: 'Update the docs' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Show more actions' })).toBeNull();

@@ -25,7 +25,7 @@
  * SOFTWARE.
  */
 
-import { useContext, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { CommentAnchor, CommentThread, Me } from '../lib/api';
 import { AgentProgressContext } from '../lib/agent-progress';
 import {
@@ -60,6 +60,11 @@ export interface ThreadCardProps {
   onSelect: (threadId: string) => void;
   /** Set when the page can't find the thread's quote in the revision in view. */
   notFound?: boolean;
+  /**
+   * Lets the card shrink while it is not active, as described on ThreadCard.
+   * The rail sets it, because its cards share the height beside the text.
+   */
+  collapsible?: boolean;
 }
 
 /** What a thread that waits for the agent says about it. */
@@ -76,6 +81,11 @@ const ANCHOR_LABEL_MAX = 60;
  * A comment thread: the text it is on, its comments, a reply form, and
  * Resolve or Reopen. Edit and Delete show only on the signed-in person's own
  * comments, and only while nobody has replied after them.
+ *
+ * A collapsible card collapses while it is not active, unless it holds an open
+ * reply or edit form. A collapsed card shows the first lines of its quote and
+ * of its first comment, and a button that opens the whole thread. A click
+ * anywhere on the card opens it too.
  */
 export function ThreadCard({
   thread,
@@ -87,6 +97,7 @@ export function ThreadCard({
   actions,
   onSelect,
   notFound = false,
+  collapsible = false,
 }: ThreadCardProps) {
   const drafts = useContext(DraftsContext);
   const agent = agentLine(thread, useContext(AgentProgressContext));
@@ -94,12 +105,33 @@ export function ThreadCard({
   // A reply the reader was writing when the page loaded another revision opens again.
   const [replying, setReplying] = useState(() => drafts.has(replyDraft));
   const [error, setError] = useState<string | null>(null);
+  const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
+  const onEditingChange = useCallback((commentId: string, editing: boolean) => {
+    setEditingIds((prev) => {
+      if (prev.has(commentId) === editing) return prev;
+      const next = new Set(prev);
+      if (editing) next.add(commentId);
+      else next.delete(commentId);
+      return next;
+    });
+  }, []);
+  const expanded = !collapsible || active || replying || editingIds.size > 0;
+  const section = useRef<HTMLElement | null>(null);
+  // The button that opens a collapsed card goes away as the card opens, so
+  // the focus moves to the card. Otherwise the focus falls to the page.
+  const focusOnOpen = useRef(false);
+  useEffect(() => {
+    if (!expanded || !focusOnOpen.current) return;
+    focusOnOpen.current = false;
+    section.current?.focus({ preventScroll: true });
+  }, [expanded]);
   const original = originalQuote(thread);
   const quote = anchor.status === 'orphaned' ? original : anchor.quote;
   const anchorLabel =
     quote.length > ANCHOR_LABEL_MAX ? `${quote.slice(0, ANCHOR_LABEL_MAX)}...` : quote;
   const resolved = thread.state === 'resolved';
-  const entries = [thread, ...thread.replies];
+  const entries = expanded ? [thread, ...thread.replies] : [thread];
+  const replies = thread.replies.length;
 
   const changeState = async () => {
     setError(null);
@@ -112,16 +144,22 @@ export function ThreadCard({
 
   return (
     <section
+      ref={section}
+      tabIndex={-1}
       aria-label={`Comment by ${authorName(thread.author)} on "${anchorLabel}"`}
       aria-current={active ? 'true' : undefined}
       data-thread-id={thread.id}
       onClick={() => onSelect(thread.id)}
       className={`rounded-lg border bg-surface shadow-sm ${
         active ? 'border-[var(--thread-line)] shadow-md' : 'border-line'
-      } ${resolved ? 'opacity-80' : ''}`}
+      } ${resolved ? 'opacity-80' : ''} ${expanded ? '' : 'cursor-pointer'}`}
     >
       <div className="px-3 py-2.5 border-b border-line-soft rounded-t-lg bg-[var(--quote-bg)] flex flex-col gap-1">
-        <blockquote className="m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words">
+        <blockquote
+          className={`m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words ${
+            expanded ? '' : 'line-clamp-2'
+          }`}
+        >
           {quote}
         </blockquote>
         {anchor.status !== 'orphaned' && anchor.quote !== original && (
@@ -160,10 +198,12 @@ export function ThreadCard({
           <CommentCard
             comment={entry}
             me={me}
-            changeable={!readOnly && canChange(thread, entry, position, me)}
+            changeable={expanded && !readOnly && canChange(thread, entry, position, me)}
+            clamped={!expanded}
             now={now}
             onEdit={(body) => actions.edit(entry.id, body)}
             onDelete={() => actions.remove(entry.id)}
+            onEditingChange={onEditingChange}
           />
         </div>
       ))}
@@ -209,7 +249,20 @@ export function ThreadCard({
           {error}
         </p>
       )}
-      {!readOnly && !replying && (
+      {!expanded && (
+        <div className="px-3 py-2 border-t border-line-soft">
+          <button
+            type="button"
+            onClick={() => (focusOnOpen.current = true)}
+            className="p-0 border-0 bg-transparent text-link text-[13px] underline"
+          >
+            {replies === 0
+              ? 'Open the thread'
+              : `Show ${replies} ${replies === 1 ? 'reply' : 'replies'}`}
+          </button>
+        </div>
+      )}
+      {expanded && !readOnly && !replying && (
         <div
           role="group"
           aria-label="Thread actions"

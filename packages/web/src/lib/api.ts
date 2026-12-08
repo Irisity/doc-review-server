@@ -222,17 +222,19 @@ export async function fetchComments(
   return threads;
 }
 
+/** Start a thread, and give the id of its root comment. */
 export async function createThread(
   reviewId: string,
   thread: NewThread,
   fetchFn: typeof fetch = fetch,
-): Promise<void> {
-  await sendJson(
+): Promise<string | null> {
+  const created = await sendJson<{ id: string }>(
     'POST',
     `/api/v1/reviews/${encodeURIComponent(reviewId)}/comments`,
     thread,
     fetchFn,
   );
+  return created?.id ?? null;
 }
 
 export async function postReply(

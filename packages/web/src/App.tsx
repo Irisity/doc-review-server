@@ -69,6 +69,11 @@ interface Props {
 
 const NO_THREADS: CommentThread[] = [];
 const NO_HIGHLIGHTS: Highlight[] = [];
+/**
+ * How far below the sticky bars a clicked card's highlight lands, in pixels.
+ * A highlight closer than this to the window's bottom counts as out of view.
+ */
+const REVEAL_MARGIN = 48;
 
 /** The review page: the document list and outline, the document, and the bars above it. */
 export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: Props) {
@@ -341,6 +346,26 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     newCommentKey,
   );
 
+  // A click on a card makes its thread active, and the layout moves the card
+  // beside the thread's highlight. When that highlight is out of view, the
+  // page scrolls it to just below the sticky bars. A click on a highlight
+  // needs no scroll, because the reader is looking at the text already.
+  const selectCard = useCallback(
+    (threadId: string) => {
+      setActiveThreadId(threadId);
+      const anchorTop = layout.anchorTops.get(threadId);
+      if (threadId === activeThreadId || !page || anchorTop === undefined) return;
+      const textTop = page.getBoundingClientRect().top + anchorTop;
+      if (textTop >= stickyHeight && textTop <= window.innerHeight - REVEAL_MARGIN) return;
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+      window.scrollBy?.({
+        top: textTop - stickyHeight - REVEAL_MARGIN,
+        behavior: reduced ? 'auto' : 'smooth',
+      });
+    },
+    [activeThreadId, page, layout.anchorTops, stickyHeight],
+  );
+
   const onPainted = useCallback((next: ReadonlySet<string>) => {
     setUnpainted((prev) =>
       prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : new Set(next),
@@ -381,7 +406,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     async (body: string, sentToAgent: boolean) => {
       const madeOn = selectionRevision ?? shownNumber;
       if (!reviewId || !shownDocument || madeOn === undefined || !selection) return;
-      await createThread(
+      const created = await createThread(
         reviewId,
         {
           documentId: shownDocument,
@@ -401,6 +426,9 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
         fetchFn,
       );
       clearSelection();
+      // The new thread takes the form's place beside its text, open, as the
+      // active thread.
+      if (created) setActiveThreadId(created);
       await reloadComments();
     },
     [
@@ -591,7 +619,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     readOnly,
     now,
     actions,
-    onSelect: setActiveThreadId,
+    onSelect: selectCard,
   };
 
   return (

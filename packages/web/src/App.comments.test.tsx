@@ -174,6 +174,16 @@ const article = () => screen.getByRole('article', { name: 'Document' });
 const card = (name: RegExp) => screen.getByRole('region', { name });
 const findCard = (name: RegExp) => screen.findByRole('region', { name });
 
+/**
+ * Find the card named `name`, and click it. A card shows its whole thread,
+ * with its forms and actions, only while it is active.
+ */
+async function openCard(name: RegExp) {
+  const found = await findCard(name);
+  fireEvent.click(found);
+  return found;
+}
+
 /** Select `text` inside the article's element that holds it, and release the mouse. */
 function select(text: string, occurrence = 0) {
   const nodes: Text[] = [];
@@ -407,7 +417,7 @@ describe('comments on the review page', () => {
     async function replyBox(t: CommentThread) {
       const server = fakeServer({ threads: [t] });
       await openPage(server);
-      const thread = await findCard(/on "New words"/);
+      const thread = await openCard(/on "New words"/);
       fireEvent.click(within(thread).getByRole('button', { name: 'Reply' }));
       return {
         server,
@@ -459,16 +469,16 @@ describe('comments on the review page', () => {
       ],
     });
     await openPage(server);
-    const replied = await findCard(/on "run the tests"/);
+    const replied = await openCard(/on "run the tests"/);
     // Of three comments, only my reply at the end can change.
     expect(within(replied).getAllByRole('button', { name: 'Edit' })).toHaveLength(1);
     expect(within(replied).getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
     expect(within(replied).getByText('Body of my-last').parentElement!.textContent).toContain(
       'Edit',
     );
-    const lonely = card(/on "New words"/);
+    const lonely = await openCard(/on "New words"/);
     expect(within(lonely).getByRole('button', { name: 'Edit' })).toBeTruthy();
-    const agents = card(/on "Then"/);
+    const agents = await openCard(/on "Then"/);
     expect(within(agents).queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(within(agents).queryByRole('button', { name: 'Delete' })).toBeNull();
   });
@@ -476,7 +486,7 @@ describe('comments on the review page', () => {
   it('edits and deletes my comment with JSON bodies, and reloads the threads', async () => {
     const server = fakeServer({ threads: [thread('t1')] });
     await openPage(server);
-    const t1 = await findCard(/on "New words"/);
+    const t1 = await openCard(/on "New words"/);
     fireEvent.click(within(t1).getByRole('button', { name: 'Edit' }));
     fireEvent.change(within(t1).getByLabelText('Edit comment'), {
       target: { value: 'Better words' },
@@ -506,7 +516,7 @@ describe('comments on the review page', () => {
   it('resolves a thread, and reopens it from the resolved threads', async () => {
     const server = fakeServer({ threads: [thread('t1')] });
     await openPage(server);
-    const t1 = await findCard(/on "New words"/);
+    const t1 = await openCard(/on "New words"/);
     server.state.threads = [thread('t1', { state: 'resolved', resolvedBy: OTHER })];
     fireEvent.click(within(t1).getByRole('button', { name: 'Resolve' }));
     await waitFor(() => expect(server.writes).toHaveLength(1));
@@ -523,7 +533,7 @@ describe('comments on the review page', () => {
     expect(article().querySelector('[data-comment-ids]')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show resolved (1)' }));
-    const resolved = await findCard(/on "New words"/);
+    const resolved = await openCard(/on "New words"/);
     expect(within(resolved).getByText('Resolved by Olle')).toBeTruthy();
     fireEvent.click(within(resolved).getByRole('button', { name: 'Reopen' }));
     await waitFor(() => expect(server.writes).toHaveLength(2));
@@ -545,7 +555,7 @@ describe('comments on the review page', () => {
       delay: (read) => (read === 2 ? gate : undefined),
     });
     await openPage(server);
-    const first = await findCard(/on "New words"/);
+    const first = await openCard(/on "New words"/);
     const second = card(/on "Then"/);
 
     server.state.threads = [{ ...a, state: 'resolved' }, b];
@@ -556,6 +566,7 @@ describe('comments on the review page', () => {
       { ...a, state: 'resolved' },
       { ...b, state: 'resolved' },
     ];
+    fireEvent.click(second);
     fireEvent.click(within(second).getByRole('button', { name: 'Resolve' }));
     await waitFor(() => expect(server.commentReads()).toBe(3));
     await screen.findByRole('button', { name: 'Show resolved (2)' });
@@ -598,7 +609,7 @@ describe('comments on the review page', () => {
     });
     server.state.otherThreads = [thread('t2', { anchors: [anchor({ quote: 'Then' })] })];
     await openPage(server);
-    const first = await findCard(/on "New words"/);
+    const first = await openCard(/on "New words"/);
     fireEvent.click(within(first).getByRole('button', { name: 'Resolve' }));
     await waitFor(() => expect(server.writes).toHaveLength(1));
 
@@ -627,7 +638,7 @@ describe('comments on the review page', () => {
         ),
     });
     await openPage(server);
-    const t1 = await findCard(/on "New words"/);
+    const t1 = await openCard(/on "New words"/);
     fireEvent.click(within(t1).getByRole('button', { name: 'Edit' }));
     fireEvent.change(within(t1).getByLabelText('Edit comment'), { target: { value: 'Changed' } });
     fireEvent.click(within(t1).getByRole('button', { name: 'Save' }));
@@ -680,7 +691,7 @@ describe('comments on the review page', () => {
       threads: [thread('t1', { replies: [comment('r1', AGENT)] })],
     });
     await openPage(server);
-    const t1 = await findCard(/on "New words"/);
+    const t1 = await openCard(/on "New words"/);
     expect(within(t1).getByText('Body of t1')).toBeTruthy();
     expect(within(t1).getByText('Body of r1')).toBeTruthy();
     for (const name of ['Reply', 'Resolve', 'Edit', 'Delete']) {
@@ -703,7 +714,7 @@ describe('comments on the review page', () => {
       ],
     });
     await openPage(server);
-    const t1 = await findCard(/on "New words"/);
+    const t1 = await openCard(/on "New words"/);
     expect(within(t1).getByText('Body of r1').previousElementSibling!.textContent).toContain(
       'Agent',
     );
@@ -734,5 +745,155 @@ describe('comments on the review page', () => {
     expect(
       article().querySelector('mark[data-comment-ids="t1"]')!.hasAttribute('data-active'),
     ).toBe(true);
+  });
+
+  describe('a card that is not active', () => {
+    it('shows its first comment and how many replies it has, and opens on its button', async () => {
+      const server = fakeServer({
+        threads: [thread('t1', { replies: [comment('r1', AGENT), comment('r2', OTHER)] })],
+      });
+      await openPage(server);
+      const t1 = await findCard(/on "New words"/);
+      expect(within(t1).getByText('Body of t1')).toBeTruthy();
+      expect(within(t1).queryByText('Body of r1')).toBeNull();
+      expect(within(t1).queryByRole('button', { name: 'Reply' })).toBeNull();
+      expect(within(t1).queryByRole('button', { name: 'Edit' })).toBeNull();
+
+      fireEvent.click(within(t1).getByRole('button', { name: 'Show 2 replies' }));
+      expect(within(t1).getByText('Body of r1')).toBeTruthy();
+      expect(within(t1).getByText('Body of r2')).toBeTruthy();
+      expect(within(t1).getByRole('button', { name: 'Reply' })).toBeTruthy();
+      expect(t1.getAttribute('aria-current')).toBe('true');
+      // The button went away as the card opened, so the focus moves to the card.
+      expect(document.activeElement).toBe(t1);
+    });
+
+    it('stays open while it holds a reply the reader is writing', async () => {
+      const server = fakeServer({
+        threads: [
+          thread('t1', { replies: [comment('r1', AGENT)] }),
+          thread('t2', { anchors: [anchor({ quote: 'Then' })] }),
+        ],
+      });
+      await openPage(server);
+      const t1 = await openCard(/on "New words"/);
+      fireEvent.click(within(t1).getByRole('button', { name: 'Reply' }));
+      fireEvent.change(within(t1).getByLabelText('Reply'), { target: { value: 'Half a thought' } });
+
+      await openCard(/on "Then"/);
+      expect(t1.getAttribute('aria-current')).toBeNull();
+      expect(within(t1).getByText('Body of r1')).toBeTruthy();
+      expect((within(t1).getByLabelText('Reply') as HTMLTextAreaElement).value).toBe(
+        'Half a thought',
+      );
+    });
+  });
+
+  it('makes a new thread the active one once it is posted', async () => {
+    const server = fakeServer({});
+    await openPage(server);
+    select('New words');
+    fireEvent.change(await screen.findByLabelText('New comment'), { target: { value: 'Why?' } });
+    // The fake server answers every write with the id "new".
+    server.state.threads = [thread('new', { replies: [comment('r1', AGENT)] })];
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    const created = await findCard(/on "New words"/);
+    expect(created.getAttribute('aria-current')).toBe('true');
+    expect(within(created).getByText('Body of r1')).toBeTruthy();
+  });
+
+  describe('scrolling to the text of a clicked card', () => {
+    /**
+     * Lays out the highlight of thread t1 at `top` pixels from the top of the
+     * window, and everything else at 0. Every element is 20px tall, so the
+     * top bar and the document's header stick 40px of bars to the top. The
+     * page's scrolls go to the returned spy.
+     */
+    function layOut(top: number) {
+      const rect = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          const y = this.matches('mark[data-comment-ids="t1"]') ? top : 0;
+          return new DOMRect(0, y, 100, 20);
+        });
+      const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+      return {
+        scrollBy,
+        restore: () => {
+          rect.mockRestore();
+          scrollBy.mockRestore();
+        },
+      };
+    }
+
+    async function openWithHighlight() {
+      const server = fakeServer({
+        threads: [thread('t1'), thread('t2', { anchors: [anchor({ quote: 'Then' })] })],
+      });
+      await openPage(server);
+      await findCard(/on "New words"/);
+      await waitFor(() =>
+        expect(article().querySelector('mark[data-comment-ids="t1"]')).not.toBeNull(),
+      );
+    }
+
+    it('scrolls the highlight to just below the bars when it is below the window', async () => {
+      const { scrollBy, restore } = layOut(2000);
+      try {
+        await openWithHighlight();
+        fireEvent.click(card(/on "New words"/));
+        // The highlight lands 48px below the 40px of bars.
+        expect(scrollBy).toHaveBeenCalledWith({ top: 1912, behavior: 'smooth' });
+      } finally {
+        restore();
+      }
+    });
+
+    it('scrolls up to a highlight above the window', async () => {
+      const { scrollBy, restore } = layOut(-500);
+      try {
+        await openWithHighlight();
+        fireEvent.click(card(/on "New words"/));
+        expect(scrollBy).toHaveBeenCalledWith({ top: -588, behavior: 'smooth' });
+      } finally {
+        restore();
+      }
+    });
+
+    it('leaves the page in place when the highlight shows already', async () => {
+      const { scrollBy, restore } = layOut(300);
+      try {
+        await openWithHighlight();
+        fireEvent.click(card(/on "New words"/));
+        expect(card(/on "New words"/).getAttribute('aria-current')).toBe('true');
+        expect(scrollBy).not.toHaveBeenCalled();
+      } finally {
+        restore();
+      }
+    });
+
+    it('leaves the page in place when the reader clicks the highlight', async () => {
+      const { scrollBy, restore } = layOut(2000);
+      try {
+        await openWithHighlight();
+        fireEvent.click(article().querySelector('mark[data-comment-ids="t1"]')!);
+        expect(card(/on "New words"/).getAttribute('aria-current')).toBe('true');
+        expect(scrollBy).not.toHaveBeenCalled();
+      } finally {
+        restore();
+      }
+    });
+
+    it('leaves the page in place on a click inside the active card', async () => {
+      const { scrollBy, restore } = layOut(2000);
+      try {
+        await openWithHighlight();
+        fireEvent.click(article().querySelector('mark[data-comment-ids="t1"]')!);
+        fireEvent.click(within(card(/on "New words"/)).getByText('Body of t1'));
+        expect(scrollBy).not.toHaveBeenCalled();
+      } finally {
+        restore();
+      }
+    });
   });
 });

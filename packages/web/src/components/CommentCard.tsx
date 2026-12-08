@@ -25,7 +25,7 @@
  * SOFTWARE.
  */
 
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { CommentEntry, Me } from '../lib/api';
 import { formatRevisionTime } from '../lib/revision-time';
 import { authorName } from '../lib/comments';
@@ -42,6 +42,14 @@ interface Props {
   onEdit: (body: string) => Promise<void>;
   /** Rejects with an error whose message the card shows. */
   onDelete: () => Promise<void>;
+  /** Cuts the text to its first three lines, for a collapsed thread card. */
+  clamped?: boolean;
+  /**
+   * Hears whether the comment's edit form is open. The card also reports
+   * false when it unmounts. The callback must keep one identity, because
+   * each new one is called again.
+   */
+  onEditingChange?: (commentId: string, editing: boolean) => void;
 }
 
 /**
@@ -49,7 +57,16 @@ interface Props {
  * and its text. The text is reviewer text, so it renders as text and never as
  * HTML or links.
  */
-export function CommentCard({ comment, me, changeable, now, onEdit, onDelete }: Props) {
+export function CommentCard({
+  comment,
+  me,
+  changeable,
+  now,
+  onEdit,
+  onDelete,
+  clamped = false,
+  onEditingChange,
+}: Props) {
   const drafts = useContext(DraftsContext);
   const editDraft = `edit:${comment.id}`;
   // An edit the reader was writing when the page loaded another revision opens again.
@@ -57,6 +74,11 @@ export function CommentCard({ comment, me, changeable, now, onEdit, onDelete }: 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { author } = comment;
+  const { id } = comment;
+  useEffect(() => {
+    onEditingChange?.(id, editing);
+    return () => onEditingChange?.(id, false);
+  }, [id, editing, onEditingChange]);
   const mine = me !== null && author.kind === 'human' && author.id === me.id;
 
   const remove = async () => {
@@ -99,7 +121,13 @@ export function CommentCard({ comment, me, changeable, now, onEdit, onDelete }: 
           />
         </div>
       ) : (
-        <p className="m-0 leading-normal whitespace-pre-wrap break-words">{comment.body}</p>
+        <p
+          className={`m-0 leading-normal whitespace-pre-wrap break-words ${
+            clamped ? 'line-clamp-3' : ''
+          }`}
+        >
+          {comment.body}
+        </p>
       )}
       {error && (
         <p

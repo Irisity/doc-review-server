@@ -645,6 +645,29 @@ These rules decide what a reviewer sees:
   the diff's newer side with the latest revision, so it shows only what the
   new revisions changed.
 
+### The comment cards
+
+Each thread on the revision in view gets a comment card in a column beside
+the text. A comment card sits level with its highlight when the cards around
+it leave room, and otherwise moves down below them. A review with long
+threads fills that column quickly, so these rules keep the card the reviewer
+works on beside its text:
+
+- One thread at a time is *active*. A click on its card or on its highlight
+  makes a thread active, and so does posting a new thread.
+- The active card sits level with its highlight. The cards above it move up
+  as far as that needs, and the cards below it move down. While the form for
+  a new comment is open, the form takes the active card's place.
+- A card that isn't active shows the first two lines of its quote and the
+  first three lines of its first comment. A button on it shows how many
+  replies the thread has, or opens the thread when it has none. The card
+  shows the whole thread, with its forms and actions, once it is active.
+- A card that holds a reply or an edit the reviewer is writing stays open
+  when another thread becomes active.
+- A click on a card whose highlight is out of view scrolls the page. The
+  highlight then sits just below the top bar and the header of the card that
+  holds the document. A click on a highlight leaves the page where it is.
+
 ## Live updates
 
 The browser holds one Server-Sent Events connection per review. Each event
