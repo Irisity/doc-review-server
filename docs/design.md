@@ -1033,6 +1033,13 @@ author can keep talking to the agent in the terminal. A Monitor watch stops
 after 30 minutes at most, so the skill tells the agent to start a new one
 until the review closes.
 
+The skill also tells the agent to pipe the watch into nothing. In Claude
+Code's shell, `grep` runs as `ugrep`, which holds every line from a pipe
+until the pipe closes, even with `--line-buffered`. A watch never closes its
+output, so a filtered watch delivers no event at all. The server counts an
+event as received once it sends it to the watch, so the page then says the
+agent has a comment that never reached it.
+
 ### Codex
 
 Codex has no background watch. The agent runs `doc-review wait <review>` in a

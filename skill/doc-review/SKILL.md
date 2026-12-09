@@ -52,8 +52,10 @@ already holds the earlier version.
 Each printed line is one event in JSON. Skip an event whose `seq` you already handled.
 
 - **Claude Code:** run `doc-review watch <review> 2>&1` with the Monitor tool and its longest
-  timeout. The `2>&1` lets an error from the watch reach you. The watch prints the work still
-  outstanding first, then each event as it arrives. Whenever a watch stops, start a new one, until
+  timeout. The `2>&1` lets an error from the watch reach you. Pipe the watch into nothing, not even
+  `grep`, because Claude Code's `grep` holds every line back until the watch ends. The watch
+  prints the work still outstanding first, then each event after the last one an earlier watch
+  printed, then each event as it arrives. Whenever a watch stops, start a new one, until
   the review closes or is deleted, or the author asks you to stop watching. Watch again when the
   author asks. A notification cuts a long event line short, and it escapes characters such as
   `<` as `&lt;`. Before you answer a comment from a cut-off line, read its full text with
