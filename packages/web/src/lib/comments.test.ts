@@ -4,6 +4,7 @@ import {
   agentLine,
   authorName,
   canChange,
+  changePublished,
   commentBytes,
   mentionsAgent,
   openThreadCounts,
@@ -199,6 +200,50 @@ describe('plannedChanges', () => {
       waiting: 0,
       requested: 0,
     });
+  });
+});
+
+describe('changePublished', () => {
+  const planned = (createdAt: string): CommentEntry => ({
+    ...entry('plan', AGENT),
+    plannedChange: true,
+    createdAt,
+  });
+  const agentSaid = (createdAt: string): CommentEntry => ({ ...entry('said', AGENT), createdAt });
+  const document: ReviewDocument = {
+    id: 'doc',
+    repository: 'org/repo',
+    path: 'plan.md',
+    revisions: [
+      { number: 1, publishedAt: '2026-12-03T09:00:00Z' },
+      { number: 2, publishedAt: '2026-12-03T12:00:00Z' },
+    ],
+  };
+
+  it('holds once a revision came after the planned change and the agent spoke last', () => {
+    const replies = [planned('2026-12-03T11:00:00Z'), agentSaid('2026-12-03T12:01:00Z')];
+    expect(changePublished(thread({ replies }), document)).toBe(true);
+  });
+
+  it('does not hold while a planned change waits for the next revision', () => {
+    const replies = [planned('2026-12-03T11:00:00Z'), planned('2026-12-03T12:30:00Z')];
+    expect(changePublished(thread({ replies }), document)).toBe(false);
+  });
+
+  it('does not hold when a reviewer replied after the agent', () => {
+    const replies = [planned('2026-12-03T11:00:00Z'), entry('again')];
+    expect(changePublished(thread({ replies }), document)).toBe(false);
+  });
+
+  it('does not hold for a thread where the agent planned no change', () => {
+    expect(
+      changePublished(thread({ replies: [agentSaid('2026-12-03T11:00:00Z')] }), document),
+    ).toBe(false);
+  });
+
+  it('does not hold for a resolved thread', () => {
+    const replies = [planned('2026-12-03T11:00:00Z')];
+    expect(changePublished(thread({ replies, state: 'resolved' }), document)).toBe(false);
   });
 });
 

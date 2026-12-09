@@ -84,8 +84,8 @@ const ANCHOR_LABEL_MAX = 60;
  *
  * A collapsible card collapses while it is not active, unless it holds an open
  * reply or edit form. A collapsed card shows the first lines of its quote and
- * of its first comment, and a button that opens the whole thread. A click
- * anywhere on the card opens it too.
+ * of its first comment, a button that opens the whole thread, and Resolve or
+ * Reopen. A click anywhere else on the card opens it too.
  */
 export function ThreadCard({
   thread,
@@ -250,7 +250,7 @@ export function ThreadCard({
         </p>
       )}
       {!expanded && (
-        <div className="px-3 py-2 border-t border-line-soft">
+        <div className="flex items-center gap-2 px-3 py-2 border-t border-line-soft">
           <button
             type="button"
             onClick={() => (focusOnOpen.current = true)}
@@ -260,6 +260,20 @@ export function ThreadCard({
               ? 'Open the thread'
               : `Show ${replies} ${replies === 1 ? 'reply' : 'replies'}`}
           </button>
+          {!readOnly && (
+            <button
+              type="button"
+              // Resolving needs no open thread, so the click stops here and
+              // leaves the card collapsed and the page where it is.
+              onClick={(event) => {
+                event.stopPropagation();
+                void changeState();
+              }}
+              className="ml-auto px-2 py-0.5 rounded-md border border-line-input bg-surface text-ink text-[13px]"
+            >
+              {resolved ? 'Reopen' : 'Resolve'}
+            </button>
+          )}
         </div>
       )}
       {expanded && !readOnly && !replying && (

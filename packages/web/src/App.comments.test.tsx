@@ -544,6 +544,58 @@ describe('comments on the review page', () => {
     });
   });
 
+  describe('Resolve changed', () => {
+    // Revision 2 of plan.md came out at 10:42.
+    const planned = (id: string, createdAt: string): CommentEntry => ({
+      ...comment(id, AGENT),
+      plannedChange: true,
+      createdAt,
+    });
+    const threads = () => [
+      thread('done', { replies: [planned('p1', '2026-12-03T10:00:00Z'), comment('r1', AGENT)] }),
+      thread('pending', {
+        anchors: [anchor({ quote: 'Then' })],
+        replies: [planned('p2', '2026-12-03T11:00:00Z')],
+      }),
+      thread('answered', {
+        anchors: [anchor({ quote: 'First' })],
+        replies: [planned('p3', '2026-12-03T10:00:00Z'), comment('r3', OTHER)],
+      }),
+    ];
+
+    it('resolves only the threads whose planned change the agent has published', async () => {
+      const server = fakeServer({ threads: threads() });
+      await openPage(server);
+      const button = await screen.findByRole('button', { name: 'Resolve changed (1)' });
+      const reads = server.commentReads();
+      server.state.threads = threads().map((t) =>
+        t.id === 'done' ? { ...t, state: 'resolved' as const } : t,
+      );
+      fireEvent.click(button);
+      await waitFor(() => expect(server.commentReads()).toBe(reads + 1));
+      expect(server.writes).toEqual([
+        expect.objectContaining({ method: 'POST', url: '/api/v1/comments/done/resolve' }),
+      ]);
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: /Resolve changed/ })).toBeNull(),
+      );
+      expect(screen.queryByRole('region', { name: /on "New words"/ })).toBeNull();
+      expect(card(/on "Then"/)).toBeTruthy();
+    });
+
+    it('says so when a thread fails to resolve', async () => {
+      const server = fakeServer({
+        threads: threads(),
+        answer: () => Response.json({ title: 'Gone', detail: 'No such comment.' }, { status: 404 }),
+      });
+      await openPage(server);
+      fireEvent.click(await screen.findByRole('button', { name: 'Resolve changed (1)' }));
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        "Some threads weren't resolved. Try again.",
+      );
+    });
+  });
+
   it('keeps the newest comments when an older read answers last', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -688,9 +740,19 @@ describe('comments on the review page', () => {
   it('keeps threads readable in a closed review, without forms or actions', async () => {
     const server = fakeServer({
       reviewState: 'closed',
-      threads: [thread('t1', { replies: [comment('r1', AGENT)] })],
+      threads: [
+        thread('t1', {
+          replies: [
+            { ...comment('r1', AGENT), plannedChange: true, createdAt: '2026-12-03T10:00:00Z' },
+          ],
+        }),
+      ],
     });
     await openPage(server);
+    expect(
+      within(await findCard(/on "New words"/)).queryByRole('button', { name: 'Resolve' }),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: /Resolve changed/ })).toBeNull();
     const t1 = await openCard(/on "New words"/);
     expect(within(t1).getByText('Body of t1')).toBeTruthy();
     expect(within(t1).getByText('Body of r1')).toBeTruthy();
@@ -766,6 +828,20 @@ describe('comments on the review page', () => {
       expect(t1.getAttribute('aria-current')).toBe('true');
       // The button went away as the card opened, so the focus moves to the card.
       expect(document.activeElement).toBe(t1);
+    });
+
+    it('resolves from its own Resolve button, and stays collapsed', async () => {
+      const server = fakeServer({ threads: [thread('t1', { replies: [comment('r1', AGENT)] })] });
+      await openPage(server);
+      const t1 = await findCard(/on "New words"/);
+      fireEvent.click(within(t1).getByRole('button', { name: 'Resolve' }));
+      expect(t1.getAttribute('aria-current')).toBeNull();
+      expect(within(t1).queryByText('Body of r1')).toBeNull();
+      await waitFor(() => expect(server.writes).toHaveLength(1));
+      expect(server.writes[0]).toMatchObject({
+        method: 'POST',
+        url: '/api/v1/comments/t1/resolve',
+      });
     });
 
     it('stays open while it holds a reply the reader is writing', async () => {

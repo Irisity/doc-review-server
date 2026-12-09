@@ -669,11 +669,29 @@ works on beside its text:
   first three lines of its first comment. A button on it shows how many
   replies the thread has, or opens the thread when it has none. The card
   shows the whole thread, with its forms and actions, once it is active.
+- A card that isn't active also has **Resolve**, or **Reopen** on a
+  resolved thread. The reviewer can then resolve a thread without opening
+  it, and the click leaves the card collapsed and the page where it is.
 - A card that holds a reply or an edit the reviewer is writing stays open
   when another thread becomes active.
 - A click on a card whose highlight is out of view scrolls the page. The
   highlight then sits just below the top bar and the header of the card that
   holds the document. A click on a highlight leaves the page where it is.
+
+After an update, the reviewer checks each change the agent made and
+resolves its thread. While the document in view has threads whose change
+has landed, the card's header offers **Resolve changed** with their count.
+One click resolves each open thread on the revision in view that meets all
+of these conditions:
+
+- The agent planned a change in the thread.
+- The document has a revision published after every change the agent
+  planned in the thread.
+- The agent wrote the thread's last comment, so no reviewer has answered
+  since.
+
+A thread without a planned change, such as one the agent answered with an
+explanation, still needs its own **Resolve**.
 
 ## Live updates
 

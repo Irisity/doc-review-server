@@ -142,6 +142,28 @@ export function plannedChanges(
 }
 
 /**
+ * Whether the agent has published every change it planned in `thread`, so
+ * that the thread only waits for a reviewer to check the change and resolve
+ * it. That holds when all of these do:
+ *
+ * - The thread is open.
+ * - The agent planned at least one change in it.
+ * - `document` has a revision published after each of those plans.
+ * - The thread's last comment is the agent's, so no reviewer has answered it
+ *   since.
+ *
+ * `document` must be the thread's own document.
+ */
+export function changePublished(thread: CommentThread, document: ReviewDocument): boolean {
+  if (thread.state !== 'open') return false;
+  const plans = thread.replies.filter((reply) => reply.plannedChange);
+  if (plans.length === 0) return false;
+  const published = Date.parse(document.revisions.at(-1)?.publishedAt ?? '');
+  if (!plans.every((plan) => Date.parse(plan.createdAt) <= published)) return false;
+  return thread.replies[thread.replies.length - 1].author.kind === 'agent';
+}
+
+/**
  * What a thread that waits for the agent says about it, or null for a thread
  * that waits for nothing, or when the page doesn't know where the agent is.
  */

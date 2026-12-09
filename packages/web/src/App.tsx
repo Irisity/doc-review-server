@@ -8,6 +8,7 @@ import { DocumentView, type LocalLink, type ScrollTarget } from './components/Do
 import { MarkReviewed } from './components/MarkReviewed';
 import { OrphanedThreads } from './components/OrphanedThreads';
 import { OwnerActions, UPDATE_REQUESTED_NOTICE } from './components/OwnerActions';
+import { ResolveChanged } from './components/ResolveChanged';
 import { RevisionBanner } from './components/RevisionBanner';
 import { DiffSwitch, RevisionControls } from './components/RevisionControls';
 import { TableOfContents, type TocHeading } from './components/TableOfContents';
@@ -44,7 +45,12 @@ import {
   type Comparison,
 } from './lib/checkpoints';
 import type { Highlight, SelectionHighlight } from './lib/comment-highlights';
-import { openThreadCounts, plannedChanges, threadsOnRevision } from './lib/comments';
+import {
+  changePublished,
+  openThreadCounts,
+  plannedChanges,
+  threadsOnRevision,
+} from './lib/comments';
 import { findDocument, readingOrder, splitPath } from './lib/documents';
 import { DraftsContext, type Drafts } from './lib/drafts';
 import { AgentProgressContext, type AgentProgress } from './lib/agent-progress';
@@ -300,6 +306,16 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
           ).length
         : 0,
     [threads, shownDocument, shownNumber],
+  );
+  // The open threads in view whose planned change the agent has published.
+  const changedHere = useMemo(
+    () =>
+      document
+        ? [...onRevision.anchored, ...onRevision.orphaned]
+            .filter(({ thread }) => changePublished(thread, document))
+            .map(({ thread }) => thread.id)
+        : [],
+    [onRevision, document],
   );
   const highlights = useMemo<Highlight[]>(
     () =>
@@ -606,6 +622,16 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     await markReviewed(address.reviewId, documentId, revision, fetchFn);
     await reloadReview();
   };
+  // Each thread takes its own request, and the page reloads the threads once
+  // after the last, whether each worked or not.
+  const resolveThreads = async (threadIds: readonly string[]) => {
+    const results = await Promise.allSettled(
+      threadIds.map((threadId) => setThreadState(threadId, 'resolved', fetchFn)),
+    );
+    await reloadComments();
+    if (results.some((result) => result.status === 'rejected'))
+      throw new Error("Some threads weren't resolved. Try again.");
+  };
   const changeCount = diff?.diff.changes ?? 0;
   // The rail is empty when it has no thread to show and no comment being written.
   const railEmpty =
@@ -804,6 +830,9 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                           <span>
                             {openHere} open {openHere === 1 ? 'comment' : 'comments'}
                           </span>
+                        )}
+                        {!readOnly && (
+                          <ResolveChanged threadIds={changedHere} onResolve={resolveThreads} />
                         )}
                         {resolvedHere > 0 && (
                           <button
