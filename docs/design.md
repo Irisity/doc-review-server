@@ -227,6 +227,13 @@ The pipeline therefore leaves out md-redline's optional `keepLineBreaks`
 setting, which is off by default and would turn each such break into a
 visible one.
 
+A code block wraps its long lines when its fence names no language, or
+names `text`, `txt`, `plaintext`, `markdown` or `md`. Such a block usually
+holds prose, such as a comment an agent drafted for a pull request, and a
+reviewer reads it without scrolling sideways. A block in any other language
+keeps each line whole and scrolls sideways, so code keeps its layout. The
+wrapping is styling only, so the rendered text stays the same.
+
 HTML comments render as md-redline renders them by default. A person's
 note, such as `<!-- Seed file path from test plan -->`, shows as muted text
 that reviewers can select and comment on. An empty comment stays hidden. So

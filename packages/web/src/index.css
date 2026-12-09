@@ -212,6 +212,18 @@ body {
 .doc-prose :where(pre) {
   border: 1px solid var(--line);
 }
+/* A fence with no language, or one marked as text or markdown, usually holds
+   prose, such as a drafted comment, so its long lines wrap. Code keeps its
+   lines whole and scrolls sideways. A fence's language reaches the page only
+   as a language-* class on its code element. */
+.doc-prose :where(pre):not(:has(> code[class*='language-'])),
+.doc-prose
+  :where(pre):has(
+    > code:is(.language-text, .language-txt, .language-plaintext, .language-markdown, .language-md)
+  ) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .doc-prose :where(blockquote) {
   font-style: normal;
 }
