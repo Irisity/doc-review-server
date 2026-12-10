@@ -832,9 +832,12 @@ publish adds no revision and sends no `revision.published` event. It still
 reopens a closed review, as described below.
 
 A closed review stays readable, so reviewers can still open every
-revision, diff and thread. Nobody can comment, reply, edit, resolve, reopen
-a thread or mark a revision as reviewed, and the **Update the docs** button
-disappears. Publishing to a closed review reopens it and
+revision, diff and thread. Nobody can comment, reply, edit or mark a
+revision as reviewed, and the **Update the docs** button disappears.
+Reviewers can still resolve and reopen threads, so they can tidy up a
+review after the author closed it to tell the agent they're done. The
+agent hears of those threads only when a publish reopens the review.
+Publishing to a closed review reopens it and
 sends a `review.reopened` event. Reviewers keep their checkpoints, so their
 next default diff starts where they stopped.
 
@@ -977,7 +980,10 @@ They leave out `presence.changed` and `agent.status`, which only the page
 shows. They also leave out `revision.published` and `review.reopened`,
 because the agent's own publish causes them. A `review.closed` that a later
 publish undid is left out too. An agent that resumes from before the close
-then keeps watching the reopened review.
+then keeps watching the reopened review. While a review is closed, the
+agent gets no event logged after the close. A reviewer who resolves or
+reopens a thread then doesn't wake the agent, and the agent gets those
+events once a publish reopens the review.
 
 ### Event format
 
@@ -1168,8 +1174,8 @@ link and `doc-review login` with their providers.
 | `POST /api/v1/comments/{id}/replies` | the web client and the tool | Replies in the comment's thread. A person sends `{"body", "sentToAgent"}`. The agent sends `{"body", "seq", "plannedChange"?}`, where `seq` names the event about the thread that the reply answers, and `plannedChange: true` marks a reply that plans a change for the next update. A person who sends `plannedChange` gets 400 naming it. The agent's replies never go to the agent. |
 | `PATCH /api/v1/comments/{id}` | the web client | Changes a comment's text, with the body `{"body"}`. Only the comment's writer can, and only until someone replies after it. |
 | `DELETE /api/v1/comments/{id}` | the web client | Deletes a comment, under the same rules as an edit, and answers 204. |
-| `POST /api/v1/comments/{id}/resolve` | the web client and the tool | Resolves the comment's thread. Resolving a resolved thread changes nothing. |
-| `POST /api/v1/comments/{id}/reopen` | the web client | Reopens the comment's thread, and carries its anchor to the latest revision. The agent token gets 403, because only a reviewer reopens a thread. |
+| `POST /api/v1/comments/{id}/resolve` | the web client and the tool | Resolves the comment's thread, on an open or a closed review. Resolving a resolved thread changes nothing. |
+| `POST /api/v1/comments/{id}/reopen` | the web client | Reopens the comment's thread, on an open or a closed review, and carries its anchor to the latest revision. The agent token gets 403, because only a reviewer reopens a thread. |
 | `POST /api/v1/reviews/{id}/close` | the web client and the tool | Closes the review, as `doc-review close` describes, and answers with its id and state. Only the agent token and an owner browser may close a review. Closing a closed review changes nothing. |
 | `POST /api/v1/reviews/{id}/publish-requests` | the web client | Sends a `publish.requested` event, as the **Update the docs** button does, and answers 202. Only an owner browser may ask, and the agent token gets 403. |
 | `GET /api/v1/reviews/{id}/events` | the web client and the tool | The review's event stream, as described under [Live updates](#live-updates). Each message's data is one event in the [event format](#event-format), and its id is the event's `seq`. The stream first marks its starting position with a message that has an id and no data, so a reader that reconnects before any event arrives still resumes from there. Without a `Last-Event-ID` header, the stream starts at the end of the log. With the agent token, the stream carries only the events the agent acts on. Of the live-only events, it carries only `review.deleted`. `outstanding=true` then adds the outstanding work first, and the stream ends after `review.closed`. On a closed review with no event after `Last-Event-ID`, the agent token gets 409. |

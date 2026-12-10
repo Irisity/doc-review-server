@@ -53,7 +53,10 @@ export interface ThreadCardProps {
   anchor: CommentAnchor;
   active: boolean;
   me: Me | null;
-  /** A closed review takes no comments, so the card shows no forms or actions. */
+  /**
+   * A closed review takes no comments, so the card shows no forms, and of
+   * its actions only Resolve or Reopen.
+   */
   readOnly: boolean;
   now: Date;
   actions: ThreadActions;
@@ -260,35 +263,35 @@ export function ThreadCard({
               ? 'Open the thread'
               : `Show ${replies} ${replies === 1 ? 'reply' : 'replies'}`}
           </button>
-          {!readOnly && (
-            <button
-              type="button"
-              // Resolving needs no open thread, so the click stops here and
-              // leaves the card collapsed and the page where it is.
-              onClick={(event) => {
-                event.stopPropagation();
-                void changeState();
-              }}
-              className="ml-auto px-2 py-0.5 rounded-md border border-line-input bg-surface text-ink text-[13px]"
-            >
-              {resolved ? 'Reopen' : 'Resolve'}
-            </button>
-          )}
+          <button
+            type="button"
+            // Resolving needs no open thread, so the click stops here and
+            // leaves the card collapsed and the page where it is.
+            onClick={(event) => {
+              event.stopPropagation();
+              void changeState();
+            }}
+            className="ml-auto px-2 py-0.5 rounded-md border border-line-input bg-surface text-ink text-[13px]"
+          >
+            {resolved ? 'Reopen' : 'Resolve'}
+          </button>
         </div>
       )}
-      {expanded && !readOnly && !replying && (
+      {expanded && !replying && (
         <div
           role="group"
           aria-label="Thread actions"
           className="flex gap-2 px-3 py-2.5 border-t border-line-soft"
         >
-          <button
-            type="button"
-            onClick={() => setReplying(true)}
-            className="px-2.5 py-1 rounded-md border border-line-input bg-surface text-ink text-[13px]"
-          >
-            Reply
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setReplying(true)}
+              className="px-2.5 py-1 rounded-md border border-line-input bg-surface text-ink text-[13px]"
+            >
+              Reply
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void changeState()}

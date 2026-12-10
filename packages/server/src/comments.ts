@@ -288,7 +288,8 @@ export class Comments {
     const { store, anchoring } = this.deps;
     return store.transaction(() => {
       const target = this.findComment(commentId);
-      this.openReview(target.reviewId);
+      // A closed review still takes resolves and reopens, so reviewers can
+      // tidy it up after the author has told the agent they're done.
       if (state === 'open' && actor.kind === 'agent') {
         throw new CommentError('forbidden', 'Only a reviewer in a browser reopens a thread.');
       }

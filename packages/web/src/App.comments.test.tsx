@@ -737,7 +737,7 @@ describe('comments on the review page', () => {
     expect(server.writes).toHaveLength(0);
   });
 
-  it('keeps threads readable in a closed review, without forms or actions', async () => {
+  it('lets a reader resolve threads in a closed review, but shows no forms or other actions', async () => {
     const server = fakeServer({
       reviewState: 'closed',
       threads: [
@@ -750,18 +750,25 @@ describe('comments on the review page', () => {
     });
     await openPage(server);
     expect(
-      within(await findCard(/on "New words"/)).queryByRole('button', { name: 'Resolve' }),
-    ).toBeNull();
-    expect(screen.queryByRole('button', { name: /Resolve changed/ })).toBeNull();
+      within(await findCard(/on "New words"/)).getByRole('button', { name: 'Resolve' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Resolve changed (1)' })).toBeTruthy();
     const t1 = await openCard(/on "New words"/);
     expect(within(t1).getByText('Body of t1')).toBeTruthy();
     expect(within(t1).getByText('Body of r1')).toBeTruthy();
-    for (const name of ['Reply', 'Resolve', 'Edit', 'Delete']) {
+    for (const name of ['Reply', 'Edit', 'Delete']) {
       expect(within(t1).queryByRole('button', { name })).toBeNull();
     }
     select('run the tests');
     await act(async () => {});
     expect(screen.queryByLabelText('New comment')).toBeNull();
+
+    fireEvent.click(within(t1).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => expect(server.writes).toHaveLength(1));
+    expect(server.writes[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/comments/t1/resolve',
+    });
   });
 
   it('names the agent Agent, not the author it acts for', async () => {

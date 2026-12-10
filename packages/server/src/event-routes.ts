@@ -94,13 +94,21 @@ export function addEventRoutes(app: Hono, options: EventRouteOptions): void {
    * on an open review, whatever `after` says.
    */
   function feed(reviewId: string, after: number, forAgent: boolean, outstanding: boolean): Feed {
-    const logged = store.eventsAfter(reviewId, after);
+    let logged = store.eventsAfter(reviewId, after);
+    if (!forAgent) return { events: logged, examined: logged.at(-1)?.seq ?? after };
+    const open = store.getReview(reviewId)?.state === 'open';
+    // The agent's feed stops at the close of a closed review, and its cursor
+    // with it. A resolve on the closed review then reaches the agent once a
+    // publish reopens the review.
+    if (!open) {
+      const closedAt = store.lastSeqOf(reviewId, 'review.closed');
+      logged = logged.filter((event) => event.seq <= closedAt);
+    }
     const examined = logged.at(-1)?.seq ?? after;
-    if (!forAgent) return { events: logged, examined };
     const comments = store.listComments(reviewId);
     const sent = threadsSentToAgent(comments);
     const acted = withoutUndoneCloses(logged).filter((event) => agentActsOn(event, sent));
-    if (!outstanding || store.getReview(reviewId)?.state !== 'open') {
+    if (!outstanding || !open) {
       return { events: acted, examined };
     }
     const work = outstandingWork({

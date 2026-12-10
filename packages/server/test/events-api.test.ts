@@ -418,6 +418,26 @@ describe('GET /api/v1/reviews/{id}/wait', () => {
     expect((await wait(`?after=${store.lastSeq(reviewId)}&timeout=0`)).status).toBe(409);
   });
 
+  it('holds back a resolve on a closed review until a publish reopens it', async () => {
+    const sent = await comment();
+    const cursor = store.lastSeq(reviewId);
+    await send('POST', `/api/v1/reviews/${reviewId}/close`, 'agent', {});
+    const closedAt = store.lastSeq(reviewId);
+    const resolve = await send('POST', `/api/v1/comments/${sent}/resolve`, 'anna', {});
+    expect(resolve.status).toBe(200);
+
+    const before = await wait(`?after=${cursor}&timeout=0`);
+    expect(before.body.events).toEqual([expect.objectContaining({ type: 'review.closed' })]);
+    expect(before.body.lastSeq).toBe(closedAt);
+    expect((await wait(`?after=${closedAt}&timeout=0`)).status).toBe(409);
+
+    await reopenWithPublish();
+    const after = await wait(`?after=${closedAt}&timeout=0`);
+    expect(after.body.events).toEqual([
+      expect.objectContaining({ type: 'comment.resolved', comment: sent }),
+    ]);
+  });
+
   it('requires the agent token', async () => {
     const response = await send('GET', `/api/v1/reviews/${reviewId}/wait?timeout=0`, 'anna');
 

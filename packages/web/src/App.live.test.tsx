@@ -343,7 +343,7 @@ describe("the author's actions on the review page", () => {
     await act(async () => {});
     expect(
       screen.getByText(
-        'This review is closed. You can still read it, but nobody can add or change comments.',
+        'This review is closed. You can still read it and resolve threads, but nobody can add or change comments.',
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Update the docs' })).toBeNull();

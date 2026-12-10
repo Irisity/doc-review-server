@@ -358,6 +358,18 @@ describe('resolving and reopening', () => {
     expect(refusal(() => comments.reopen(agent, root.id)).kind).toBe('forbidden');
   });
 
+  it('resolves and reopens a thread on a closed review', () => {
+    const root = comment();
+    store.setReviewState(reviewId, 'closed');
+
+    comments.resolve(bo, root.id);
+    expect(store.getComment(root.id)?.state).toBe('resolved');
+    comments.reopen(bo, root.id);
+    expect(store.getComment(root.id)?.state).toBe('open');
+    expect(events('comment.resolved')).toHaveLength(1);
+    expect(events('comment.reopened')).toHaveLength(1);
+  });
+
   it('carries a reopened thread through the revisions published while it was resolved', () => {
     const root = comment();
     comments.resolve(bo, root.id);

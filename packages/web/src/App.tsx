@@ -741,7 +741,8 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
             </div>
             {readOnly && (
               <p className="m-0 px-5 py-2 border-t border-line-soft bg-closed-bg text-closed-ink">
-                This review is closed. You can still read it, but nobody can add or change comments.
+                This review is closed. You can still read it and resolve threads, but nobody can add
+                or change comments.
               </p>
             )}
             {notice && (
@@ -831,9 +832,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                             {openHere} open {openHere === 1 ? 'comment' : 'comments'}
                           </span>
                         )}
-                        {!readOnly && (
-                          <ResolveChanged threadIds={changedHere} onResolve={resolveThreads} />
-                        )}
+                        <ResolveChanged threadIds={changedHere} onResolve={resolveThreads} />
                         {resolvedHere > 0 && (
                           <button
                             type="button"

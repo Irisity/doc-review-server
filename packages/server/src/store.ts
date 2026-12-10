@@ -659,6 +659,14 @@ export class Store implements PublishStore, CommentStore, ReviewStore {
     return (row.seq as number | null) ?? 0;
   }
 
+  /** The sequence number of the review's latest event of type `type`, or 0 when it has none. */
+  lastSeqOf(reviewId: string, type: string): number {
+    const row = this.db
+      .prepare('SELECT MAX(seq) AS seq FROM events WHERE review_id = ? AND type = ?')
+      .get(reviewId, type) as Row;
+    return (row.seq as number | null) ?? 0;
+  }
+
   /** When the review's latest event of type `type` happened, or undefined when it has none. */
   lastEventAt(reviewId: string, type: string): string | undefined {
     const row = this.db
