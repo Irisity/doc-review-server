@@ -188,7 +188,7 @@ The SQLite store has these tables:
 | `documents` | document in a review | review id, repository name, path from the repository's root, with repository and path together unique within the review |
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
 | `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered and whether it plans a change, state (`open` or `resolved`), who resolved it, times |
-| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, from milestone 4 for a comment on a picture its identity, index and image SHA-256, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
+| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, from milestone 4 for a comment on a picture its kind, identity, index and image SHA-256, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
 | `images` | image the tool uploaded, from milestone 4 | SHA-256, media type, size, content |
 | `revision_images` | image path that a revision names, from milestone 4 | revision id, path as the document writes it, image SHA-256 |
 | `owner_codes` | one-time code in an author's private link | review id, code, created time, time it was used |
@@ -341,11 +341,13 @@ document must meet these rules:
    `textarea` element. The `details` element is allowed, because it opens
    and closes without a script.
 4. Its styles sit in `style` elements and `style` attributes. It has no
-   `@import` rule, and every `url()` in its CSS is a `data:` address.
+   `@import` rule. Every `url()` in its CSS is a `data:` address, or a
+   reference such as `url(#arrow)` to an element of the document, because
+   neither loads anything from outside.
 5. Its only `link` elements load fonts from Google Fonts. Each is a
    stylesheet from `fonts.googleapis.com`, or a preconnect to
-   `fonts.googleapis.com` or `fonts.gstatic.com`. Both HTML reports in our
-   repositories load their fonts that way.
+   `fonts.googleapis.com` or `fonts.gstatic.com`. HTML reports that Claude
+   writes load their fonts that way.
 6. It has no `base` element, and no `meta` element that refreshes or
    redirects the page.
 7. Every image is an `img` element without `srcset`. Its `src` names a
@@ -355,19 +357,28 @@ document must meet these rules:
    standard refuses remote images, because one can change or vanish after
    the publish, and an older revision would then no longer show as it was.
    The server also needs each image's SHA-256 to compare pictures and to
-   place comments on them.
-8. Every inline `svg` element has an `id` that is unique in the document.
-   Comments on the SVG follow that id, as described under
+   place comments on them. The same reason rules out every other way to
+   load an image: the document has no `picture` or `source` element, no
+   SVG `image` or `feImage` element, and every `use` element names an id
+   in the document. A `data:` image holds at most 100 KB once decoded. The
+   store keeps a document's full text in each of its revisions, so a
+   `data:` image costs its size again in every revision. An uploaded file
+   costs it once, so a larger image belongs in a file.
+8. Every inline `svg` element, and every `img` element that holds a
+   `data:` image, has an `id` that is unique in the document. Comments on
+   the picture follow that id, as described under
    [Comments on pictures](#comments-on-pictures). Without one, a comment
-   on an SVG that a change touched would have nothing to follow.
-9. The document holds at most 2 MB, and each image at most 10 MB.
+   on a picture that a change touched would have nothing to follow.
+9. The document holds at most 2 MB, and each image at most 10 MB. The
+   server answers a break of this rule with 413, as it answers any revision
+   over 2 MB, as described under [HTTP API](#http-api).
 
 The tool and the server both check the standard. The tool checks first,
 because only it can read the image files. It prints each break with its
 line and the rule it breaks, and it uploads nothing. The server checks the
 same rules, except that it learns about local image files only from the
-images the publish names. It refuses the whole publish with 400, and
-`invalidParams` names each break. A refused publish stores nothing for any
+images the publish names. It refuses the whole publish with 400 for a
+break of rules 1 to 8, and `invalidParams` names each break. A refused publish stores nothing for any
 of its files.
 
 The skill carries the standard in a reference file. An agent that writes an
@@ -380,9 +391,10 @@ The HTML plugin parses a revision with rehype's HTML parser, which records
 where each element and each text node starts and ends in the source. It
 renders the document's body into the card that holds the document, together
 with the document's styles, as described under
-[Styles of an HTML document](#styles-of-an-html-document). It keeps the
-Google Fonts links, and drops the rest of the `head` element, such as the
-title and the `meta` elements.
+[Styles of an HTML document](#styles-of-an-html-document). It returns the
+addresses of the Google Fonts stylesheets that the document links beside
+the HTML, for the page to load. It drops the whole `head` element, with
+its `link` elements, its title and its `meta` elements.
 
 The rendered text is the text of the body's text nodes in document order,
 as the source writes them. It leaves out text that a reader never sees as
@@ -402,9 +414,20 @@ attribute that the review standard refuses, and every `link` element. The
 sanitizer is a second line of defense, so a document that slips past the
 standard's check still runs no script.
 
+The allowlist also keeps the document's own `data-*` attributes, because
+its CSS can read them, as in `content: attr(data-label)`. It drops each
+`data-*` attribute that the review page itself uses, such as
+`data-comment-ids` and the `data-diff-*` attributes of a diff. A document
+therefore cannot fake a highlight or a diff mark.
+
 Each id gets the `user-content-` prefix, as in markdown, so a document
-cannot replace the page's own globals. In-page links and the document's CSS
-use the prefixed ids.
+cannot replace the page's own globals. Every reference to an id uses the
+prefixed id, so it still finds its element:
+
+- in-page links, such as `href="#reads"`;
+- references inside SVG, such as `marker-end="url(#arrow)"` on a line and
+  `href="#shape"` on a `use` element;
+- id selectors and `url(#…)` references in the document's CSS.
 
 A `pre` element with the class `mermaid` draws as a Mermaid diagram, which
 is how Mermaid's own documentation embeds a diagram in a page. Comments on
@@ -433,7 +456,8 @@ document:
   the card.
 - The page's own styles do not reach inside the card. The document shows
   with the browser's default styles wherever its CSS sets nothing, because
-  its author wrote the CSS against those defaults. **Display** does not
+  its author wrote the CSS against those defaults. The **Display** menu,
+  described under [What a reviewer sees](#what-a-reviewer-sees), does not
   change its font.
 - The page loads the Google Fonts stylesheets that the document links,
   and no other CSS from outside the document. Google Fonts' stylesheets
@@ -441,9 +465,14 @@ document:
 - A width media query, such as `@media (min-width: 900px)`, tests the
   card's width in place of the window's. The card is narrower than the
   window, because the comment column sits beside it.
-- A `prefers-color-scheme` media query follows the page's theme in place of
-  the system's setting. A report without dark styles shows on a light
-  background in both themes.
+- The document's dark styles follow the page's theme in place of the
+  system's setting. A `prefers-color-scheme` media query tests the page's
+  theme. A `color-scheme` that allows both light and dark, as
+  `color-scheme: light dark` does, takes the page's theme, so the
+  `light-dark()` colors pick the theme's side. The element in place of
+  `html` also carries `data-theme="light"` or `data-theme="dark"`, which is
+  how claude.ai tells its artifacts the theme. A report without dark styles
+  shows on a light background in both themes.
 - An element with a fixed position stays inside the card, and no `z-index`
   lifts content above the page's bars or comment cards. The card scrolls
   sideways when the document is wider than it.
@@ -453,8 +482,10 @@ document:
 CSS changes only how the document looks, and never its rendered text, so
 the server ignores it. Text that the CSS hides, or that sits in a closed
 `details` element, is still part of the rendered text. A reviewer cannot
-select it, but re-anchoring can place a comment on it. A click on that
-comment's card opens the `details` element that holds it.
+select hidden text, and must open a closed `details` element to select the
+text inside it. Re-anchoring can place a comment on either. A click on the
+comment's card opens the `details` element that holds it. A comment on
+text that the CSS hides has a card but no visible highlight.
 
 Two other ways to keep the CSS were considered and dropped:
 
@@ -760,10 +791,17 @@ A comment on a picture works like this:
 - A **Comment** button shows on a picture while the pointer rests on it. A
   reviewer who selects text inside an inline SVG starts a comment on that
   text, as anywhere else.
-- The anchor has no quote. It records the picture's *identity*, which is
-  the `src` of an `img` element and the `id` of an inline SVG. It also
-  records the picture's index among the document's pictures, counted in
-  source order, and the SHA-256 of its image.
+- The anchor has no quote. It records the picture's *identity*, which
+  stays the same when the picture's image changes:
+  - For an `img` element that names a file, it is the `src`.
+  - For an `img` element that holds a `data:` image in an HTML document,
+    and for an inline SVG, it is the element's `id`.
+  - For a `data:` image in a markdown document, which cannot carry an
+    `id`, it is `data:` followed by the image's position among the
+    document's `data:` images, counted from 1. That identity changes when
+    a `data:` image before it is added or removed.
+- The anchor also records the picture's index among the document's
+  pictures, counted in source order, and the SHA-256 of its image.
 - The anchor's source span covers the picture's element, so the agent's
   `lines` give that element's lines.
 - The highlight is an outline around the picture.
