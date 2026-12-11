@@ -80,6 +80,14 @@ it, say so, and do not call the change done.
 - Before reviewing a PR or addressing review feedback, read and follow
   `deps/rnd-workflow/docs/review-guidelines.md`.
 
+## Park gaps outside the task
+
+When you meet a gap outside the current task, do not fix it and do not investigate it, even when the
+task has no ticket. A gap is a guide, skill or `AGENTS.md` rule that misled you, a correction from
+the developer about how something is done here or how they want it done, or a defect in code the
+task does not touch. Park it with the `gap-park` skill, tell the developer in one line, and go back
+to the task.
+
 ## Permissions
 Do freely: read files, search code, run tests.
 Ask first: delete a test; change behavior that `docs/design.md` describes; change the HTTP API,
