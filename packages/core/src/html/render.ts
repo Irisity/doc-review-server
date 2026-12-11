@@ -208,13 +208,100 @@ function dropReservedAttributes(parent: Root | Element): void {
   }
 }
 
+// Node and every browser provide `URL`, but this package's type check leaves
+// out the libraries that declare it, so this declares the part used here.
+declare class URL {
+  constructor(input: string);
+  readonly protocol: string;
+  readonly hostname: string;
+  readonly href: string;
+}
+
+/**
+ * The address of a Google Fonts stylesheet that `href` names, or null when it
+ * names anything else. These are the only stylesheets from outside a
+ * document that the page loads, as the design says. The URL parser strips
+ * the tabs and newlines that a browser ignores in an address, so the
+ * returned address is the one the browser would load.
+ */
+function fontsAddress(href: string): string | null {
+  try {
+    const url = new URL(href);
+    return url.protocol === 'https:' && url.hostname === 'fonts.googleapis.com' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `@media` can wrap `condition` without the condition reaching past
+ * its own prelude: it holds no brace, semicolon, backslash, quote or comment,
+ * and its parentheses and brackets pair up in order.
+ */
+function wrappableMedia(condition: string): boolean {
+  if (/[{};\\"']|\/\*/.test(condition)) return false;
+  const closers: Record<string, string> = { '(': ')', '[': ']' };
+  const open: string[] = [];
+  for (const character of condition) {
+    if (character in closers) open.push(closers[character]);
+    else if (character === ')' || character === ']') {
+      if (open.pop() !== character) return false;
+    }
+  }
+  return open.length === 0;
+}
+
+/**
+ * The document's CSS and the Google Fonts stylesheets it links, in source
+ * order. The CSS joins the text of every `style` element, inline SVGs'
+ * included, because a browser applies each of them to the whole document.
+ * A `style` element with a `media` attribute other than `all` keeps its
+ * condition as an `@media` rule around its text. One whose `media` holds a
+ * brace, a semicolon, a backslash, a quote or a comment, or brackets that do
+ * not pair up, contributes nothing, so it cannot swallow the style elements
+ * after it.
+ */
+function documentStyles(node: Node): { css: string; fonts: string[] } {
+  const css: string[] = [];
+  const fonts: string[] = [];
+  const seen = new Set<string>();
+  const visit = (current: Node) => {
+    if (isElement(current) && current.tagName === 'style') {
+      const text = current.children
+        .map((child) => (child.type === 'text' ? child.value : ''))
+        .join('');
+      const media = current.properties.media;
+      const condition = typeof media === 'string' ? media.trim() : '';
+      if (condition === '' || condition.toLowerCase() === 'all') css.push(text);
+      else if (wrappableMedia(condition)) css.push(`@media ${condition} {\n${text}\n}`);
+      return;
+    }
+    if (isElement(current) && current.tagName === 'link') {
+      const rel = current.properties.rel;
+      const href = current.properties.href;
+      const stylesheet =
+        Array.isArray(rel) && rel.some((word) => String(word).toLowerCase() === 'stylesheet');
+      const address = stylesheet && typeof href === 'string' ? fontsAddress(href) : null;
+      if (address !== null && !seen.has(address)) {
+        seen.add(address);
+        fonts.push(address);
+      }
+      return;
+    }
+    if ('children' in current) for (const child of current.children) visit(child);
+  };
+  visit(node);
+  return { css: css.join('\n'), fonts };
+}
+
 /**
  * The document's tree as the page shows it: the body's content inside two
  * `div` elements that stand for `html` and `body`, with the `head` dropped
- * and the document's own reserved `data-*` attributes gone.
+ * and the document's own reserved `data-*` attributes gone. `parsed` must be
+ * the tree that `fromHtml` built from `source`, because `trimPreNewlines`
+ * reads offsets in `source`.
  */
-function documentTree(source: string): Root {
-  const parsed = fromHtml(source);
+function documentTree(parsed: Root, source: string): Root {
   const html = childElement(parsed.children, 'html');
   const body = html && childElement(html.children, 'body');
   const bodyDiv = asDiv(body, BODY_CLASS, body?.children ?? []);
@@ -483,7 +570,9 @@ export function renderHtmlRevision(source: string, context?: RenderContext): Ren
   const processor = unified()
     .use(rewriteLocalUrls, { filePath: context?.path })
     .use(rehypeSanitize, htmlSanitizeSchema);
-  const tree = processor.runSync(documentTree(source)) as Root;
+  const parsed = fromHtml(source);
+  const { css, fonts } = documentStyles(parsed);
+  const tree = processor.runSync(documentTree(parsed, source)) as Root;
   finishSanitizing(tree);
   const root = tree.children.find(isElement);
   const body = root?.children.find(isElement);
@@ -493,5 +582,5 @@ export function renderHtmlRevision(source: string, context?: RenderContext): Ren
   const builder = new HtmlTextBuilder(source);
   builder.visit(tree);
   const units = root ? diffUnits(root, elements, builder.ranges, source) : [];
-  return { html: toHtml(tree), rendered: builder.build(), units };
+  return { html: toHtml(tree), rendered: builder.build(), units, css, fonts };
 }

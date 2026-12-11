@@ -210,11 +210,22 @@ author has not reviewed these yet.
 4. **Core rewrites CSS with `css-tree`, and only the web client runs that rewrite.** The rewrite
    needs no DOM, so core can unit-test it, as `packages/core/tsconfig.json` requires of all core
    code. The server never runs it, because CSS never changes the rendered text. The page puts the
-   scoped CSS in one `style` element inside the document element.
+   scoped CSS in one `style` element just before the document element. The element stays outside
+   the document element, because the page replaces that element's content on every repaint and
+   counts its text for highlights and the diff.
 5. **The document element restores the browser's default styles under the document's CSS.** The
-   page's CSS resets elements globally through Tailwind's preflight, which sits in a cascade
-   layer. A rule in a later layer sets `all: revert` on every element inside the document
-   element. The document's scoped CSS sits outside any layer, so it wins over both. The document
+   page's CSS resets elements globally through Tailwind's preflight, which sits in the `base`
+   cascade layer. A rule in that same layer sets `all: revert-layer` on every element inside the
+   document element, which undoes preflight there and keeps the document's presentation
+   attributes, such as an SVG's `fill` or an image's `width`. A second rule with the same reset in
+   the `utilities` layer keeps the page's utility classes from matching the document's own class
+   names. The elements in place of `html` and `body` get `all: initial`, so they inherit no
+   standard property from the page. Custom properties still inherit, because `all` does not cover
+   them, so the rewrite gives the document's own custom properties names of their own, and a
+   document never reads the page's. The document's scoped CSS sits outside any layer, so it wins over all of these. A rule in a later layer with `all: revert` was
+   considered and dropped. On 2026-12-11, Chromium showed that `revert` also drops presentation
+   attributes: an SVG's shapes lost their fill and size, and a table lost its `cellpadding`. The
+   document
    element also gets `contain: layout paint`, so a fixed element stays inside it, and
    `overflow-x: auto`, so a document wider than the element scrolls sideways inside it. It also
    gets `isolation: isolate` and a container name for the rewritten width queries. For an HTML
@@ -390,6 +401,11 @@ theme, and returns the scoped CSS:
   the page's theme. The `light-dark()` colors then pick the theme's side.
 - It drops the `user-select` and `pointer-events` properties, and every `url()` that is neither a
   `data:` address nor a reference to an id.
+- It gives keyframes, cascade layers and the font families of `@font-face` rules names of its own,
+  and renames the animations and the declarations of `font-family` and `font` that use them,
+  because those names are global and would otherwise change the page's.
+- It gives custom properties names of their own, in declarations and in `var()`, so the document
+  and the page never share a name. The sanitizer does the same in `style` attributes.
 
 The page sets `data-theme` on the element that replaced `html` to `light` or `dark`, as claude.ai
 does for its artifacts, so a rule such as `:root[data-theme=dark]` matches. The page reruns

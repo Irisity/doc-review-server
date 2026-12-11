@@ -1,5 +1,12 @@
-import { DIFF_UNIT_ATTRIBUTE, htmlFormat, ID_PREFIX } from '@doc-review/core';
-import { memo, useEffect, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import {
+  DIFF_UNIT_ATTRIBUTE,
+  DOCUMENT_CLASS,
+  htmlFormat,
+  ID_PREFIX,
+  ROOT_CLASS,
+  scopeCss,
+} from '@doc-review/core';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent } from 'react';
 import { useMermaidRenderer } from '../hooks/useMermaidRenderer';
 import {
   paintHighlights,
@@ -68,6 +75,10 @@ interface Props {
   diff?: PageDiff | null;
   /** The code of each Mermaid diagram, in source order. */
   diagramSources: readonly string[];
+  /** The document's own CSS, as the format plugin gives it, or an empty string. */
+  css: string;
+  /** The addresses of the Google Fonts stylesheets that the document links. */
+  fonts: readonly string[];
 }
 
 const NO_HIGHLIGHTS: readonly Highlight[] = [];
@@ -93,6 +104,8 @@ export const DocumentView = memo(function DocumentView({
   onPainted,
   diff = null,
   diagramSources,
+  css,
+  fonts,
 }: Props) {
   const ownRef = useRef<HTMLElement>(null);
   const containerRef = articleRef ?? ownRef;
@@ -104,6 +117,28 @@ export const DocumentView = memo(function DocumentView({
   // The target the page last scrolled to, or null when it scrolled to the
   // top or the reader has scrolled since.
   const scrolledTo = useRef<ScrollTarget | null>(null);
+
+  const isHtml = format === htmlFormat.name;
+  // The theme picks the document's dark or light rules, so a new theme
+  // rewrites the CSS, which costs one parse of it.
+  const scopedCss = useMemo(() => (css === '' ? '' : scopeCss(css, { theme })), [css, theme]);
+
+  // The page loads the document's Google Fonts stylesheets while it shows the document.
+  // The key holds the list as JSON, so no address can split into two.
+  const fontsKey = JSON.stringify(fonts);
+  useEffect(() => {
+    const addresses = JSON.parse(fontsKey) as string[];
+    const links = addresses.map((href) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      document.head.append(link);
+      return link;
+    });
+    return () => {
+      for (const link of links) link.remove();
+    };
+  }, [fontsKey]);
 
   // The outline lists the headings of the article on the page, so it must
   // empty when the article goes away.
@@ -158,9 +193,19 @@ export const DocumentView = memo(function DocumentView({
     // Removed blocks go in last, so they count toward neither the diagrams nor the outline.
     if (diff) paintDiffBlocks(container, diff);
     onPainted?.(paintHighlights(container, highlights, diagramElements, selection));
+    // The outline lists a slide of an HTML presentation by its first heading.
+    const listedSlides = new Set<Element>();
     onHeadings(
       Array.from(container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
         .filter((h) => !h.closest(`[${DIFF_REMOVED_ATTRIBUTE}]`))
+        .filter((h) => {
+          if (!isHtml) return true;
+          const slide = h.closest('section.slide');
+          if (!slide) return true;
+          if (listedSlides.has(slide)) return false;
+          listedSlides.add(slide);
+          return true;
+        })
         .map((h) => ({
           id: h.id,
           text: h.textContent ?? '',
@@ -187,6 +232,7 @@ export const DocumentView = memo(function DocumentView({
     onPainted,
     containerRef,
     diff,
+    isHtml,
   ]);
 
   // The active thread's highlights get `data-active`, without a repaint.
@@ -195,6 +241,28 @@ export const DocumentView = memo(function DocumentView({
     if (!container) return;
     showActiveThread(container, activeThreadId);
   }, [html, diagrams, highlights, selection, activeThreadId, containerRef, diff]);
+
+  // The element in place of an HTML document's `html` element carries the
+  // page's theme, as claude.ai tells its artifacts, so rules such as
+  // `:root[data-theme=dark]` follow it. This effect runs after every repaint
+  // of the content effect, because each repaint makes the element again.
+  useLayoutEffect(() => {
+    const root = containerRef.current?.firstElementChild;
+    if (isHtml && root?.classList.contains(ROOT_CLASS)) root.setAttribute('data-theme', theme);
+  }, [
+    isHtml,
+    theme,
+    html,
+    source,
+    format,
+    diagrams,
+    onHeadings,
+    highlights,
+    selection,
+    onPainted,
+    containerRef,
+    diff,
+  ]);
 
   // Scroll to the target, or to the top when the revision has none, once per
   // revision shown. The same revision scrolls again only for a new link to a
@@ -245,12 +313,15 @@ export const DocumentView = memo(function DocumentView({
   }
 
   return (
-    <article
-      ref={containerRef}
-      onClick={handleClick}
-      className="doc-prose prose max-w-none"
-      aria-label="Document"
-    />
+    <>
+      {scopedCss !== '' && <style>{scopedCss}</style>}
+      <article
+        ref={containerRef}
+        onClick={handleClick}
+        className={isHtml ? DOCUMENT_CLASS : 'doc-prose prose max-w-none'}
+        aria-label="Document"
+      />
+    </>
   );
 });
 

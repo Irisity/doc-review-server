@@ -2,6 +2,7 @@ import type { Element, Properties, Root } from 'hast';
 import { defaultSchema, type Schema } from 'hast-util-sanitize';
 import { visit } from 'unist-util-visit';
 import { browserTrimUrl } from '../markdown/rewriteLocalUrls';
+import { renameCustomProperties } from './custom-properties';
 
 /** The prefix that the sanitizer writes before every id, as GitHub does. */
 export const ID_PREFIX = 'user-content-';
@@ -352,7 +353,7 @@ function safeCss(css: string, ids: ReadonlySet<string>, isStyle: boolean): strin
     safe = safe.replace(BLOCKING_DECLARATIONS, '$1');
     if (/^[\s;]*$/.test(safe)) return null;
   }
-  return safe;
+  return renameCustomProperties(safe, isStyle);
 }
 
 /** `#name` with the prefix the sanitizer gave the id, when the document holds it. */
@@ -373,6 +374,8 @@ function prefixedReference(reference: string, ids: ReadonlySet<string>): string 
  *   a `url(` that never closes. Replace every `url()` that loads from
  *   outside by `none`.
  * - Drop the declarations of `user-select` and `pointer-events` from `style`.
+ * - Rename every custom property that `style` declares and every one that a
+ *   `var()` reads, as `scopeCss` does for the document's stylesheets.
  * - Drop the `src` of an `img` that starts with `//`, which the schema reads
  *   as a relative path and a browser reads as a host.
  *

@@ -69,7 +69,8 @@ running, the command starts one in the background and prints the path of its log
 Open the review link in a browser to read the review. The page opens the review's first document
 at its latest revision. The left panel lists the review's documents and the outline of the one you
 are reading. The header above the document lets you pick an older revision. **Display** in the top
-bar sets the font and a light, dark or system theme, and the browser keeps your choice.
+bar sets a light, dark or system theme, and the font of a markdown document, and the browser keeps
+your choice.
 
 To comment, select text in the document, or a label in a diagram, and write the comment in the card
 that opens beside it. **Send to agent** decides whether the agent receives it. Each thread shows

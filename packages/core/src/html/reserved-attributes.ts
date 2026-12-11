@@ -25,6 +25,9 @@ export const RESERVED_DATA_NAMES: readonly string[] = [
   'data-toc-panel',
   'data-font',
   'data-testid',
+  // The page sets the theme on the element in place of an HTML document's
+  // `html` element, so the document's own value never shows.
+  'data-theme',
 ];
 
 /**

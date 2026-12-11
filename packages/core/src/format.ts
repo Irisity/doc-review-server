@@ -124,6 +124,14 @@ export interface RenderedRevision {
   rendered: RenderedText;
   /** The blocks of `html`, in order, which the diff between revisions compares. */
   units: DiffUnit[];
+  /**
+   * The document's CSS, which the page rewrites with `scopeCss` before it
+   * applies it. A format without CSS of its own, such as markdown, gives an
+   * empty string.
+   */
+  css: string;
+  /** The addresses of the Google Fonts stylesheets that the document links, in order. */
+  fonts: string[];
 }
 
 export interface FormatPlugin {

@@ -384,10 +384,10 @@ The HTML plugin parses a revision with rehype's HTML parser, which records
 where each element and each text node starts and ends in the source. It
 renders the document's body into the card that holds the document. It drops
 the whole `head` element, with its `link` elements, its title and its `meta`
-elements. From milestone 4, the plugin also renders the document's styles into
-the card, as described under
-[Styles of an HTML document](#styles-of-an-html-document). From milestone 4,
-it returns the addresses of the Google Fonts stylesheets that the document
+elements. The plugin also returns the text of the document's `style`
+elements beside the HTML, and the page applies it as described under
+[Styles of an HTML document](#styles-of-an-html-document).
+It returns the addresses of the Google Fonts stylesheets that the document
 links beside the HTML, for the page to load.
 
 The rendered text is the text of the body's text nodes in document order,
@@ -441,14 +441,11 @@ as described under [Pictures](#pictures).
 
 #### Styles of an HTML document
 
-Today the plugin drops `style` elements. It keeps `style` attributes
-without the rewriting below, except that it drops their `user-select` and
-`pointer-events` declarations.
-
-From milestone 4, the plugin keeps the document's CSS, because a report's
-layout carries meaning, such as question cards colored by who must answer
-them. It rewrites the CSS so that it applies only inside the card that holds
-the document:
+The plugin keeps the document's CSS, because a report's layout carries
+meaning, such as question cards colored by who must answer them. It returns
+the text of the document's `style` elements beside the HTML, and the page
+rewrites that CSS so that it applies only inside the card that holds the
+document:
 
 - The card holds two elements in place of the document's `html` and `body`
   elements, with their attributes. Selectors that name `html`, `:root` or
@@ -476,8 +473,20 @@ the document:
 - An element with a fixed position stays inside the card, and no `z-index`
   lifts content above the page's bars or comment cards. The card scrolls
   sideways when the document is wider than it.
-- The plugin drops `user-select` and `pointer-events`, so a reviewer can
+- The rewrite drops `user-select` and `pointer-events`, so a reviewer can
   select any text and click any highlight.
+- Keyframes, cascade layers, the font families of `@font-face` rules and
+  custom properties get names of their own, so the document's animations,
+  layers, fonts and custom properties never change the page's, and a
+  `var()` in the document never reads the page's.
+
+The plugin rewrites `style` attributes itself. It points each `url(#…)` at
+the prefixed id, replaces each `url()` that loads from outside with `none`,
+and drops their `user-select` and `pointer-events` declarations. It renames
+custom properties in the same way as the stylesheet rewrite above. It drops a
+whole attribute that holds a CSS escape, a comment, `image()` or
+`image-set()`, or a `url(` that never closes. The rest of the rewriting above
+does not apply to `style` attributes.
 
 CSS changes only how the document looks, and never its rendered text, so
 the server ignores it. Text that the CSS hides, or that sits in a closed
@@ -500,12 +509,12 @@ Two other ways to keep the CSS were considered and dropped:
 #### Presentations
 
 A presentation puts each slide in a `section` element with the class
-`slide`. From milestone 4, the review page shows the slides one under
-another, with each slide's number beside it, and the outline lists each slide
-by its first heading. Those numbers are not part of the rendered text. A
+`slide`. The review page shows the slides one under another, with each
+slide's number beside it, and the outline lists each slide by its first
+heading. Those numbers are not part of the rendered text. A
 presentation needs no script to move between slides, because the reviewer
-scrolls. The standard refuses the script that a deck usually carries for
-that.
+scrolls. From milestone 4, the standard refuses the script that a deck
+usually carries for that.
 
 #### Diff units of an HTML document
 
@@ -970,7 +979,8 @@ These rules decide what a reviewer sees:
 - In the diff, a reviewer comments on the newer revision's text as in the
   full document. A selection that takes in removed text can't start a
   comment, because a comment quotes one revision's text.
-- **Display** sets the document's font and the page's theme. The font is
+- **Display** sets the page's theme, and the font of every document except an
+  HTML document, whose own CSS picks its fonts. The font is
   Source Serif 4 by default, and Inter and Manrope are the other choices.
   The theme is light by default, and dark or the system's setting are the
   other choices. Each browser keeps its own choice, and the server never
@@ -1926,9 +1936,9 @@ this provider.
   Beyond that directory, it reads only the built web client in its own
   installation. Publishing is the only way content reaches it.
 - **Rendering.** rehype-sanitize and DOMPurify use matching allowlists, and
-  Mermaid runs in strict mode. From milestone 4, an HTML document's scripts
-  never run, and its CSS applies only inside the card that holds it, as
-  described under [HTML documents](#html-documents).
+  Mermaid runs in strict mode. An HTML document's scripts never run, and
+  its CSS applies only inside the card that holds it, as described under
+  [HTML documents](#html-documents).
 - **Cross-site requests.** We keep md-redline's checks. The server rejects
   a request whose `Host` header names a host it doesn't list. A request
   without a `Host` header never reaches the check over the network, because
@@ -2042,8 +2052,8 @@ We write these parts from scratch:
   corpus repositories and made-up documents under `test-documents/`. Most
   HTML files in those repositories are templates, not reports, so the
   anchoring test also covers HTML documents with made-up pairs under
-  `test-documents/pairs/`. From milestone 4, a browser test checks that a
-  document's CSS changes nothing outside the card that holds it.
+  `test-documents/pairs/`. A browser test checks that a document's CSS
+  changes nothing outside the card that holds it.
 - **The review standard and pictures.** From milestone 4, tests give the
   standard's check one made-up document per rule, and check that the tool
   refuses to upload a file outside the repository or a file that holds no

@@ -14,6 +14,7 @@ export { htmlFormat, readHtmlQuote } from './html/plugin';
 export { formatFor } from './formats';
 export { BODY_CLASS, DIFF_UNIT_ATTRIBUTE, ROOT_CLASS, renderHtmlRevision } from './html/render';
 export { ID_PREFIX } from './html/sanitize';
+export { CONTAINER_NAME, DOCUMENT_CLASS, scopeCss, type ScopeCssOptions } from './html/scope-css';
 export {
   RESERVED_DATA_NAMES,
   RESERVED_DATA_PREFIXES,

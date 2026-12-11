@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { htmlFormat } from '@doc-review/core';
 import { AgentStatusLine } from './components/AgentStatusLine';
 import { CommentForm } from './components/CommentForm';
 import { CommentsRail } from './components/CommentsRail';
@@ -972,7 +973,11 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                 <StickyHeightsProbe measure={measure} />
                 <div className="below-sticky-bars px-10 pt-6 pb-10">
                   <div ref={setPage} className="@container flex items-start justify-center gap-8">
-                    <div className="w-full max-w-[760px] min-w-0">
+                    {/* An HTML document takes the card's full width, because reports
+                      are laid out for wider pages than a markdown column. */}
+                    <div
+                      className={`w-full min-w-0 ${shownPage?.format === htmlFormat.name ? '' : 'max-w-[760px]'}`}
+                    >
                       {revision?.state === 'failed' ? (
                         <div
                           role="alert"
@@ -1015,6 +1020,8 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                           diff={diff}
                           format={shownPage.format}
                           diagramSources={shownPage.diagramSources}
+                          css={shownPage.rendered.css}
+                          fonts={shownPage.rendered.fonts}
                           source={shownRevision.content}
                           theme={display.theme}
                           scrollTarget={scrollTarget}

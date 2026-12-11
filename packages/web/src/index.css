@@ -231,10 +231,10 @@ body {
 .doc-prose :where(blockquote p:last-of-type)::after {
   content: none;
 }
-.doc-prose :where(h1, h2, h3, h4, h5, h6) {
+:is(.doc-prose, .html-document) :where(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
 }
-.doc-prose :where([data-src-start]) {
+:is(.doc-prose, .html-document) :where([data-src-start]) {
   scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
 }
 /* The browser scrolls a control it focuses into view, and the sticky bars
@@ -293,13 +293,92 @@ body {
   background: var(--hl-addition-bg);
 }
 
+/* An HTML document, which brings its own CSS. scopeCss in core confines that
+   CSS to this element, and these rules keep the page's CSS outside it. The
+   width queries of the document's CSS test this element's width. A fixed
+   element stays inside it, and no z-index lifts content above the page. */
+.html-document {
+  container: doc-html / inline-size;
+  contain: layout paint;
+  isolation: isolate;
+  overflow-x: auto;
+  /* Room for the bars that the diff draws beside a changed block. */
+  padding-inline: 1rem;
+}
+/* Room for the slide numbers. */
+.html-document:has(section.slide) {
+  padding-left: 3rem;
+}
+/* The document shows with the browser's default styles wherever its CSS sets
+   nothing. Tailwind's preflight resets every element in the base layer, and
+   revert-layer in that same layer undoes it. Unlike revert, it keeps the
+   document's presentation attributes, such as an SVG's fill or an image's
+   width. The document's CSS sits in no layer, so it wins over both. */
+@layer base {
+  .html-document *,
+  .html-document *::before,
+  .html-document *::after,
+  .html-document *::marker {
+    all: revert-layer;
+  }
+  /* The elements in place of html and body start from a new page's state.
+     They inherit no standard property from the page around them. The page's
+     custom properties, such as --ink, still inherit, because all does not
+     cover them, but scopeCss gives the document's own custom properties
+     other names, so the document neither reads nor sets them. */
+  .html-document > .doc-html-root {
+    all: initial;
+    display: block;
+    background-color: Canvas;
+  }
+  .html-document .doc-html-body {
+    display: block;
+    margin: 8px;
+    counter-reset: doc-slide;
+  }
+  /* Each slide of a presentation shows its number in the margin. The
+     number comes from CSS, so it never enters the rendered text. */
+  .html-document section.slide {
+    counter-increment: doc-slide;
+  }
+  .html-document section.slide::before {
+    content: counter(doc-slide);
+    position: absolute;
+    width: 2rem;
+    margin-left: -2.75rem;
+    text-align: right;
+    font:
+      12px/1.5 system-ui,
+      sans-serif;
+    color: GrayText;
+  }
+}
+
+/* Tailwind's utilities sit in the utilities layer, which beats the base
+   layer, so a utility class such as hidden or container would also match an
+   element of the document that has the same class name. This second reset
+   rolls those declarations back to the base layer, where the reset above and
+   the slide numbers apply. The :is(*, #\#) matches every element and carries
+   an id's specificity, so the rule beats every class-based utility and
+   variant in its layer. No element of the document has the id #, because the
+   sanitizer prefixes ids. The document's CSS sits in no layer, so it still
+   wins. */
+@layer utilities {
+  .html-document :is(*, #\#),
+  .html-document :is(*, #\#)::before,
+  .html-document :is(*, #\#)::after,
+  .html-document :is(*, #\#)::marker {
+    all: revert-layer;
+  }
+}
+
 /* A wide table scrolls inside its own box. */
 .doc-prose .table-scroll__viewport {
   overflow-x: auto;
 }
 
 /* Mermaid diagrams. */
-.doc-prose .mermaid-block {
+:is(.doc-prose, .html-document) .mermaid-block {
   margin: 1.5em 0;
   padding: 1rem;
   border: 1px solid var(--line);
@@ -307,13 +386,13 @@ body {
   background: var(--surface);
   overflow-x: auto;
 }
-.doc-prose .mermaid-block svg {
+:is(.doc-prose, .html-document) .mermaid-block svg {
   display: block;
   max-width: 100%;
   height: auto;
   margin: 0 auto;
 }
-.doc-prose .mermaid-error {
+:is(.doc-prose, .html-document) .mermaid-error {
   font-family: var(--font-ui);
   font-size: 0.875rem;
   color: var(--notice-ink);
@@ -323,66 +402,66 @@ body {
 
 /* Comment highlights. The page writes data-comment-ids on the highlights it
    adds, and both sanitizers strip the attribute from the document itself. */
-.doc-prose mark[data-comment-ids] {
+:is(.doc-prose, .html-document) mark[data-comment-ids] {
   background: var(--mark-bg);
   border-bottom: 2px solid var(--mark-line);
   color: inherit;
   padding: 1px 0;
   cursor: pointer;
 }
-.doc-prose mark[data-comment-ids][data-active] {
+:is(.doc-prose, .html-document) mark[data-comment-ids][data-active] {
   background: var(--mark-bg-active);
   border-bottom-color: var(--mark-line-active);
 }
-.doc-prose mark[data-comment-ids] mark[data-comment-ids] {
+:is(.doc-prose, .html-document) mark[data-comment-ids] mark[data-comment-ids] {
   background: var(--mark-bg-active);
 }
 /* The selection a new comment is being written on. */
-.doc-prose mark[data-selection-mark] {
+:is(.doc-prose, .html-document) mark[data-selection-mark] {
   background: var(--accent-soft);
   border-bottom: 2px solid var(--link);
   color: inherit;
   padding: 1px 0;
 }
 /* A comment on a diagram whose label the page can't find. */
-.doc-prose .diagram-comment-highlight {
+:is(.doc-prose, .html-document) .diagram-comment-highlight {
   outline: 2px solid var(--mark-line);
   outline-offset: 2px;
   cursor: pointer;
 }
-.doc-prose .diagram-comment-highlight[data-active] {
+:is(.doc-prose, .html-document) .diagram-comment-highlight[data-active] {
   outline-color: var(--mark-line-active);
 }
-.doc-prose .mermaid-block [data-comment-ids] {
+:is(.doc-prose, .html-document) .mermaid-block [data-comment-ids] {
   cursor: pointer;
 }
 
 /* The marks of a diff. The page writes the data-diff-* attributes, and both
    sanitizers strip them from the document itself. */
-.doc-prose ins[data-diff-change] {
+:is(.doc-prose, .html-document) ins[data-diff-change] {
   background: var(--diff-ins-bg);
   color: inherit;
   text-decoration: none;
   border-radius: 2px;
 }
-.doc-prose del[data-diff-removed] {
+:is(.doc-prose, .html-document) del[data-diff-removed] {
   background: var(--diff-del-bg);
   color: var(--diff-del-ink);
   text-decoration: line-through;
   border-radius: 2px;
 }
 /* Removed text that filled whole lines shows on its own line. */
-.doc-prose del[data-diff-removed='line'] {
+:is(.doc-prose, .html-document) del[data-diff-removed='line'] {
   display: block;
   width: fit-content;
 }
 /* An added block keeps its own layout, such as a list's indent, so its bar
    sits in the margin beside it. */
-.doc-prose [data-diff-added] {
+:is(.doc-prose, .html-document) [data-diff-added] {
   position: relative;
   background: var(--diff-ins-bg);
 }
-.doc-prose [data-diff-added]::before {
+:is(.doc-prose, .html-document) [data-diff-added]::before {
   content: '';
   position: absolute;
   top: 0;
@@ -391,7 +470,7 @@ body {
   width: 0.25rem;
   background: var(--diff-ins-line);
 }
-.doc-prose [data-diff-removed='block'] {
+:is(.doc-prose, .html-document) [data-diff-removed='block'] {
   margin-left: -0.5rem;
   padding: 0.05rem 0.5rem;
   border-left: 0.25rem solid var(--diff-del-line);
@@ -399,6 +478,66 @@ body {
   color: var(--diff-del-ink);
   text-decoration: line-through;
 }
-.doc-prose [data-diff-change] {
+:is(.doc-prose, .html-document) [data-diff-change] {
   scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
+}
+
+/* The comment and diff rules above tie with or lose to a document's own CSS,
+   which comes later in the page, so a document rule such as `.note mark { background: blue }`
+   could hide where a comment sits. For a document, the rules below repeat the
+   declarations that make a mark visible, each marked important. An important
+   declaration in a cascade layer beats every normal declaration, and every
+   important one that is unlayered or in a later layer. scopeCss renames the
+   document's own layers, and the browser orders them after the page's. It
+   also renames the document's custom properties, so the document cannot set
+   the --mark-bg and --accent-soft that these rules read. */
+@layer components {
+  .html-document mark[data-comment-ids] {
+    background: var(--mark-bg) !important;
+    border-bottom: 2px solid var(--mark-line) !important;
+  }
+  .html-document mark[data-comment-ids][data-active] {
+    background: var(--mark-bg-active) !important;
+    border-bottom-color: var(--mark-line-active) !important;
+  }
+  .html-document mark[data-comment-ids] mark[data-comment-ids] {
+    background: var(--mark-bg-active) !important;
+  }
+  .html-document mark[data-selection-mark] {
+    background: var(--accent-soft) !important;
+    border-bottom: 2px solid var(--link) !important;
+  }
+  .html-document .diagram-comment-highlight {
+    outline: 2px solid var(--mark-line) !important;
+  }
+  .html-document .diagram-comment-highlight[data-active] {
+    outline-color: var(--mark-line-active) !important;
+  }
+  .html-document ins[data-diff-change] {
+    background: var(--diff-ins-bg) !important;
+    text-decoration: none !important;
+  }
+  .html-document del[data-diff-removed] {
+    background: var(--diff-del-bg) !important;
+    color: var(--diff-del-ink) !important;
+    text-decoration: line-through !important;
+  }
+  .html-document [data-diff-added] {
+    background: var(--diff-ins-bg) !important;
+  }
+  .html-document [data-diff-added]::before {
+    content: '' !important;
+    position: absolute !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    left: -0.75rem !important;
+    width: 0.25rem !important;
+    background: var(--diff-ins-line) !important;
+  }
+  .html-document [data-diff-removed='block'] {
+    border-left: 0.25rem solid var(--diff-del-line) !important;
+    background: var(--diff-del-bg) !important;
+    color: var(--diff-del-ink) !important;
+    text-decoration: line-through !important;
+  }
 }

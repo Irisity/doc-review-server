@@ -28,6 +28,8 @@ export function renderMarkdownRevision(source: string, context?: RenderContext):
     html,
     rendered: buildRenderedText(tree, source),
     units: markdownDiffUnits(tree, source),
+    css: '',
+    fonts: [],
   };
 }
 

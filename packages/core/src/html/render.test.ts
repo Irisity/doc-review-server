@@ -51,6 +51,11 @@ describe('rendering an HTML document', () => {
     expect(html).not.toMatch(/data-comment-ids|data-diff-added|data-active|data-src-start="0"/);
   });
 
+  it("drops the document's own theme, which the page sets in its place", () => {
+    const source = '<!doctype html><html data-theme="dark"><body><p>x</p></body></html>';
+    expect(htmlFormat.render(source).html).not.toContain('data-theme');
+  });
+
   it('points every reference to an id at the prefixed id', () => {
     const { html } = render(
       '<a href="#costs">Costs</a><h2 id="costs">Costs</h2>' +
@@ -125,6 +130,56 @@ describe('local links in an HTML document', () => {
   });
 });
 
+describe('the CSS and fonts of an HTML document', () => {
+  it("collects every style element's text in source order, an inline SVG's included", () => {
+    const { css } = render(
+      '<style>p{color:red}</style><svg id="s"><style>.n{fill:blue}</style></svg>',
+      '<style>h1{margin:0}</style>',
+    );
+    expect(css).toBe('h1{margin:0}\np{color:red}\n.n{fill:blue}');
+  });
+
+  it('collects the Google Fonts stylesheets it links, once each, and no other stylesheet', () => {
+    const inter = 'https://fonts.googleapis.com/css2?family=Inter';
+    const { fonts } = render(
+      '',
+      `<link rel="stylesheet" href="${inter}"><link rel="stylesheet" href="${inter}">` +
+        '<link rel="stylesheet" href="https://example.com/site.css">' +
+        '<link rel="preconnect" href="https://fonts.googleapis.com/">',
+    );
+    expect(fonts).toEqual([inter]);
+  });
+
+  it('loads a font address as one value, whatever a newline in the href would join to it', () => {
+    const { fonts } = render(
+      '',
+      '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=A\nhttps://evil.example/x.css">',
+    );
+    expect(fonts.length).toBeGreaterThan(0);
+    for (const font of fonts) {
+      expect(font.startsWith('https://fonts.googleapis.com/')).toBe(true);
+      expect(font).not.toContain('\n');
+      expect(font.startsWith('https://evil.example')).toBe(false);
+    }
+  });
+
+  it('keeps the media condition of a style element as an @media rule', () => {
+    expect(render('<style media="print">p{color:red}</style>').css).toContain('@media print {');
+    expect(render('<style media="all">p{color:red}</style>').css).toBe('p{color:red}');
+    expect(render('<style>p{color:red}</style>').css).toBe('p{color:red}');
+    expect(render('<style media="x{}">p{color:red}</style>').css).toBe('');
+    for (const media of ['(min-width: 600px', '[x', '/* x']) {
+      const unclosed = `<style media="${media}">a{color:red}</style><style>p{color:blue}</style>`;
+      expect(render(unclosed).css).toBe('p{color:blue}');
+    }
+  });
+
+  it('gives no CSS and no fonts for a document without them', () => {
+    const { css, fonts } = render('<p>Plain</p>');
+    expect({ css, fonts }).toEqual({ css: '', fonts: [] });
+  });
+});
+
 describe('the images and styles of an HTML document', () => {
   it('keep an image with a data address or a relative path, and drop a remote one', () => {
     const { html } = render(
@@ -162,6 +217,18 @@ describe('the images and styles of an HTML document', () => {
     expect(html).toContain('color: red');
     expect(html).not.toMatch(/user-select|pointer-events/);
     expect(html).toMatch(/<p(?! style)[^>]*>b<\/p>/);
+  });
+
+  it('gives the custom properties of a style attribute names of their own', () => {
+    const { html } = render(
+      '<p style="--mark-bg: red; color: var(--ink, black); --accent: blue">a</p>' +
+        '<svg><rect fill="var(--accent)"></rect></svg>',
+    );
+    expect(html).toContain(
+      'style="--doc-html-mark-bg: red; color: var(--doc-html-ink, black); --doc-html-accent: blue"',
+    );
+    expect(html).toContain('fill="var(--doc-html-accent)"');
+    expect(html).not.toMatch(/--(?!doc-html-)/);
   });
 });
 
