@@ -1,13 +1,14 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-07.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-10.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
 sent to it as they arrive. It reuses the rendering, selection, highlighting
 and diff code of [md-redline](https://github.com/dejuknow/md-redline), and it
 replaces md-redline's single-user model with a server that colleagues can
-reach.
+reach. Milestone 4 adds HTML as a second kind of document, for documents
+that only people read.
 
 ## Why we are building it
 
@@ -47,8 +48,8 @@ GitHub, Claude or Confluence account, but everyone has a Microsoft account.
 6. The author's agent watches the review and answers each comment sent to
    it as the comment arrives. A new thread goes to the agent unless the
    reviewer chooses otherwise. The page shows whether the agent is watching.
-7. The markdown file in the repository stays the only source. Nothing
-   converts it to another format.
+7. The file in the repository stays the only source. Nothing converts it
+   to another format.
 8. The agent side works in both Claude Code and Codex.
 9. The author can keep using the agent in the terminal while a review is
    open.
@@ -58,13 +59,17 @@ The design has these non-goals:
 - Reviewers comment but don't edit the document text. Only the author
   changes the document, through their agent or by hand.
 - Several people can't edit the document text at the same time.
-- The first version reviews markdown only. Other formats can follow through
-  format plugins, which [Rendering](#rendering) describes.
+- Milestone 2 reviews markdown only. Milestone 4 adds HTML documents
+  through a second format plugin, as described under
+  [HTML documents](#html-documents).
+- HTML pages that need scripts, such as a chart drawn by a charting
+  library, are out of scope. `doc-review publish` refuses them, as
+  described under [The review standard](#the-review-standard).
 - The tool doesn't replace pull-request review of code.
 
 ## Terms
 
-- A **review** is a set of markdown documents under review, with their
+- A **review** is a set of documents under review, with their
   revisions, comments and reviewers. A review has a random id that appears in
   its link.
 - A **revision** is a full copy of one document's content, as the agent
@@ -85,16 +90,22 @@ The design has these non-goals:
   checkpoint. The click also tells the agent that the reviewer is done with
   that revision. A comment sent to the agent reaches it as soon as it is
   posted, so nobody needs a separate button to submit a batch.
+- A document's **format** is markdown or HTML, and its path decides which.
+  A path that ends in `.html` or `.htm` names an HTML document from
+  milestone 4, as described under [HTML documents](#html-documents). Every
+  other path names a markdown document.
 - An **anchor** ties a comment to the text it is about. It holds the quoted
   text, about 40 characters of text on each side, and the position where the
   quote was found. All three refer to the rendered text of one revision.
-  When the quote can be traced to the markdown source, the anchor also holds
+  When the quote can be traced to the source, the anchor also holds
   its **source span**, the start and end offsets of the quote in that
-  revision's stored markdown. A comment on a Mermaid diagram is the
+  revision's stored text. A comment on a Mermaid diagram is the
   exception. Its quote is a label from the drawn diagram, which only the
   browser's text holds. Its context also comes from the browser's text,
   and its span covers the diagram's whole fenced block, as described under
-  [Comments on diagrams](#comments-on-diagrams).
+  [Comments on diagrams](#comments-on-diagrams). From milestone 4, a
+  comment on a whole picture has no quote at all, as described under
+  [Comments on pictures](#comments-on-pictures).
 
 ## Architecture
 
@@ -177,7 +188,9 @@ The SQLite store has these tables:
 | `documents` | document in a review | review id, repository name, path from the repository's root, with repository and path together unique within the review |
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
 | `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered and whether it plans a change, state (`open` or `resolved`), who resolved it, times |
-| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
+| `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, from milestone 4 for a comment on a picture its identity, index and image SHA-256, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
+| `images` | image the tool uploaded, from milestone 4 | SHA-256, media type, size, content |
+| `revision_images` | image path that a revision names, from milestone 4 | revision id, path as the document writes it, image SHA-256 |
 | `owner_codes` | one-time code in an author's private link | review id, code, created time, time it was used |
 | `checkpoints` | reviewer and document | review id, user id, document id, revision number, time of the Mark as reviewed click |
 | `events` | lasting change to a review | sequence number, review id, type, payload, time |
@@ -195,7 +208,9 @@ fresh row in `anchors` for every open root comment, as described under
 
 The store keeps every review, closed ones included, until the author
 deletes the database file. From milestone 3, the author's agent can also
-delete a single review with `doc-review delete`.
+delete a single review with `doc-review delete`. Milestone 4 comes first,
+so milestone 3's delete also deletes each image that no other review's
+revision names.
 
 ## Rendering
 
@@ -220,7 +235,8 @@ path above the repository's root. Links to other sites work as on any web
 page.
 
 Local images are left as written. The server holds only the review's
-documents, so a local image doesn't load.
+documents, so a local image doesn't load. From milestone 4, the tool
+uploads them, as described under [Pictures](#pictures).
 
 A single line break inside a paragraph renders as a space, as on GitHub.
 The pipeline therefore leaves out md-redline's optional `keepLineBreaks`
@@ -270,8 +286,9 @@ removes no line breaks.
 
 ### Format plugins
 
-The first version renders markdown only, but the server and web client reach
-the renderer through a format interface. A format plugin provides these
+The server and web client reach the renderer through a format interface. Both use the markdown plugin for
+every document today. From milestone 4, both choose a document's plugin from
+its path, as the **format** term describes. A format plugin provides these
 functions:
 
 - converting a revision's text into the form the server stores, such as
@@ -286,10 +303,260 @@ functions:
   lines and a comment's diagram;
 - mapping a rendered offset back to a source line range;
 - splitting a revision into the units its diff compares, such as lines or
-  blocks.
+  blocks;
+- reading a quote that the agent copied from the source as a reader would
+  see it, as step 4 of re-anchoring under [Anchoring](#anchoring) needs.
+  Milestone 4 adds this function, which the markdown pipeline provides
+  today without going through the interface.
 
-The markdown plugin wraps md-redline's pipeline. A later format, such as HTML
-or AsciiDoc, adds a plugin and changes nothing else.
+The markdown plugin wraps md-redline's pipeline. Milestone 4 adds an HTML
+plugin, and a later format, such as AsciiDoc, would add a plugin of its own.
+
+### HTML documents
+
+Milestone 4 adds a format plugin for HTML documents. HTML is the format for
+documents that only people read, such as summaries, overviews and
+presentations, which often lean on diagrams and pictures. Markdown stays
+the format for documents that agents read, alone or with people.
+
+Until milestone 4, the server renders an HTML file as markdown. The page
+then loses its styles, and the CSS inside its `<style>` element shows as
+text on the page.
+
+The tool and the skill publish an HTML file as they publish a markdown file.
+The format follows from the path, so the store needs no new column.
+
+#### The review standard
+
+From milestone 4, `doc-review publish` refuses an HTML document that breaks
+the review standard. The standard allows only what a reviewer can see and
+comment on, so every part of a published HTML document works in review. A
+document must meet these rules:
+
+1. It runs no scripts. It has no `script` or `noscript` element, no event
+   handler attribute such as `onclick`, and no `javascript:` address.
+2. It embeds no other content. It has no `iframe`, `object`, `embed`,
+   `canvas`, `video` or `audio` element.
+3. It has no form controls, so no `form`, `input`, `button`, `select` or
+   `textarea` element. The `details` element is allowed, because it opens
+   and closes without a script.
+4. Its styles sit in `style` elements and `style` attributes. It has no
+   `@import` rule, and every `url()` in its CSS is a `data:` address.
+5. Its only `link` elements load fonts from Google Fonts. Each is a
+   stylesheet from `fonts.googleapis.com`, or a preconnect to
+   `fonts.googleapis.com` or `fonts.gstatic.com`. Both HTML reports in our
+   repositories load their fonts that way.
+6. It has no `base` element, and no `meta` element that refreshes or
+   redirects the page.
+7. Every image is an `img` element without `srcset`. Its `src` names a
+   local file or holds a `data:` image. A local file must sit where the
+   tool uploads it from, as described under [Pictures](#pictures), and hold
+   a PNG, JPEG, GIF, WebP or SVG image. The
+   standard refuses remote images, because one can change or vanish after
+   the publish, and an older revision would then no longer show as it was.
+   The server also needs each image's SHA-256 to compare pictures and to
+   place comments on them.
+8. Every inline `svg` element has an `id` that is unique in the document.
+   Comments on the SVG follow that id, as described under
+   [Comments on pictures](#comments-on-pictures). Without one, a comment
+   on an SVG that a change touched would have nothing to follow.
+9. The document holds at most 2 MB, and each image at most 10 MB.
+
+The tool and the server both check the standard. The tool checks first,
+because only it can read the image files. It prints each break with its
+line and the rule it breaks, and it uploads nothing. The server checks the
+same rules, except that it learns about local image files only from the
+images the publish names. It refuses the whole publish with 400, and
+`invalidParams` names each break. A refused publish stores nothing for any
+of its files.
+
+The skill carries the standard in a reference file. An agent that writes an
+HTML document for review therefore follows the standard from the start.
+Markdown documents have no such standard.
+
+#### Rendering an HTML document
+
+The HTML plugin parses a revision with rehype's HTML parser, which records
+where each element and each text node starts and ends in the source. It
+renders the document's body into the card that holds the document, together
+with the document's styles, as described under
+[Styles of an HTML document](#styles-of-an-html-document). It keeps the
+Google Fonts links, and drops the rest of the `head` element, such as the
+title and the `meta` elements.
+
+The rendered text is the text of the body's text nodes in document order,
+as the source writes them. It leaves out text that a reader never sees as
+text, which sits inside `style`, `template` and `title` elements and SVG's
+`desc`, `defs` and `metadata` elements. The browser's text comes from the
+same nodes, by the same rule, so the two agree without the alignment that
+markdown needs. A character
+reference such as `&amp;` traces to the whole reference, as in markdown.
+Whitespace between tags stays in the rendered text, because the browser's
+text holds it too.
+
+The plugin sanitizes with its own allowlist, in rehype-sanitize on both
+sides and in DOMPurify in the browser, as the markdown plugin does. The
+HTML allowlist starts from markdown's, and it adds `class` and `style`
+attributes on every element and inline SVG. It drops every element and
+attribute that the review standard refuses, and every `link` element. The
+sanitizer is a second line of defense, so a document that slips past the
+standard's check still runs no script.
+
+Each id gets the `user-content-` prefix, as in markdown, so a document
+cannot replace the page's own globals. In-page links and the document's CSS
+use the prefixed ids.
+
+A `pre` element with the class `mermaid` draws as a Mermaid diagram, which
+is how Mermaid's own documentation embeds a diagram in a page. Comments on
+it follow the rules under [Comments on diagrams](#comments-on-diagrams), with
+the `pre` element in place of the fenced block.
+
+Links follow the rules under [Rendering](#rendering). From milestone 4, a
+link to an HTML document that the review holds opens that document in the
+review page, from a markdown document as well as from an HTML one. The
+outline lists the document's `h1` to `h6` headings.
+
+A `data:` image counts toward the document's 2 MB, so a document with
+large pictures names local image files. `doc-review publish` uploads those,
+as described under [Pictures](#pictures).
+
+#### Styles of an HTML document
+
+The plugin keeps the document's CSS, because a report's layout carries
+meaning, such as question cards colored by who must answer them. It
+rewrites the CSS so that it applies only inside the card that holds the
+document:
+
+- The card holds two elements in place of the document's `html` and `body`
+  elements, with their attributes. Selectors that name `html`, `:root` or
+  `body` match those two elements. Every other selector matches only inside
+  the card.
+- The page's own styles do not reach inside the card. The document shows
+  with the browser's default styles wherever its CSS sets nothing, because
+  its author wrote the CSS against those defaults. **Display** does not
+  change its font.
+- The page loads the Google Fonts stylesheets that the document links,
+  and no other CSS from outside the document. Google Fonts' stylesheets
+  hold only font definitions, so they change nothing outside the card.
+- A width media query, such as `@media (min-width: 900px)`, tests the
+  card's width in place of the window's. The card is narrower than the
+  window, because the comment column sits beside it.
+- A `prefers-color-scheme` media query follows the page's theme in place of
+  the system's setting. A report without dark styles shows on a light
+  background in both themes.
+- An element with a fixed position stays inside the card, and no `z-index`
+  lifts content above the page's bars or comment cards. The card scrolls
+  sideways when the document is wider than it.
+- The plugin drops `user-select` and `pointer-events`, so a reviewer can
+  select any text and click any highlight.
+
+CSS changes only how the document looks, and never its rendered text, so
+the server ignores it. Text that the CSS hides, or that sits in a closed
+`details` element, is still part of the rendered text. A reviewer cannot
+select it, but re-anchoring can place a comment on it. A click on that
+comment's card opens the `details` element that holds it.
+
+Two other ways to keep the CSS were considered and dropped:
+
+- A same-origin frame without scripts would isolate the CSS with no
+  rewriting. Selection capture, highlighting and the comment column all
+  work on one page, though, and a frame would split each of them across
+  two documents.
+- A shadow root would also isolate the CSS. Browsers disagree on how a
+  selection reaches into a shadow root, and selection capture depends on
+  it.
+
+#### Presentations
+
+A presentation puts each slide in a `section` element with the class
+`slide`. The review page shows the slides one under another, with each
+slide's number beside it, and the outline lists each slide by its first
+heading. The slide numbers are not part of the rendered text. A
+presentation needs no script to move between slides, because the reviewer
+scrolls. The standard refuses the script that a deck usually carries for
+that.
+
+#### Diff units of an HTML document
+
+A report usually wraps all its content in one element, so the top-level
+blocks that markdown compares would make the whole report one unit. An
+HTML document's units are its innermost blocks:
+
+- A paragraph, a heading, a list item, a `pre` element, a table row, or any
+  other block element that holds no other block element is one unit.
+- A block that holds both text of its own and other blocks is one unit,
+  with everything inside it. Units therefore never overlap.
+- A `pre` element compares lines, and a Mermaid diagram or an inline SVG
+  compares only as a whole. Every other unit compares words.
+- A table row's kind includes its number of cells. A row that gains a cell
+  therefore shows as a removed row and an added row.
+
+The word diff treats every run of whitespace as equal, so a change that only
+re-indents the source shows no marks. A removed unit renders inside the
+elements that held it in the older revision, so the report's CSS and the
+table it sat in still apply to it.
+
+#### Quotes in an HTML document
+
+The agent copies a hint's new quote from the edited file, so an HTML quote
+may hold tags and character references, such as `<b>12%</b> &amp; rising`.
+The HTML plugin reads such a quote by parsing it as an HTML fragment and
+taking its text. Step 2 of re-anchoring checks that reading against the new
+revision, and step 4 searches for it.
+
+### Pictures
+
+Today the server holds only each revision's text, so a local image does not
+load. From milestone 4, `doc-review publish` uploads the local images that
+each document names, in markdown and HTML documents alike:
+
+- The tool finds each image path that names a local file, in an HTML `img`
+  element or a markdown image. It resolves the path against the document's
+  folder, as a link resolves.
+- It uploads a file only when the file sits inside the document's
+  repository and holds a PNG, JPEG, GIF, WebP or SVG image, judged by its
+  content. For a document outside any git repository, the file must sit
+  inside the document's folder, which also names the document. A document therefore cannot make the tool upload another file,
+  such as a private key, by naming it.
+- An image may hold at most 10 MB.
+- The server stores each image once, keyed by its SHA-256. Revisions and
+  reviews therefore share an image that did not change. Each revision
+  records which image each of its paths named when the agent published it.
+
+An HTML document whose image breaks those rules breaks the review standard,
+so publish refuses it. A markdown document has no standard, so publish
+prints a warning for such an image and leaves it unloaded.
+
+The web client loads each image from an address under the review, so only
+the review's readers can fetch it. The server sends each image with a
+content security policy that stops an SVG image's scripts from running when
+someone opens its address directly. An image never changes under its
+address, so browsers may cache it for good.
+
+Milestone 4 brings these changes to the HTTP API, and each joins the table
+under [HTTP API](#http-api) in the change that builds it:
+
+- `POST /api/v1/images` takes one image from the tool, with the agent
+  token, as `{"type", "content"}` with the content in base64. The server
+  checks the type against the content, and answers with the image's
+  `sha256`. The answer is 201 for a new image and 200 for one it already
+  holds.
+- Each file in the body of `POST /api/v1/publish` gains `images`, which maps
+  each image path, as the document writes it, to an image's `sha256`. A
+  `sha256` that names no stored image gets 400, which names it.
+- `GET /api/v1/reviews/{id}/images/{sha256}` returns the image to a reader
+  of the review. An image that no revision of the review names gets 404.
+- `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` also returns
+  the revision's `images` map, so the web client can find each image.
+- A hint in the publish body's `anchors` may also be
+  `{"picture": "<identity>"}`, as described under
+  [Comments on pictures](#comments-on-pictures).
+- The anchor in the body of `POST /api/v1/reviews/{id}/comments` may be
+  `{"pictureIndex"}` in place of a quote with its context. The server finds
+  the picture's identity and image from its own rendering of the revision.
+- Each anchor that `GET /api/v1/reviews/{id}/comments` returns for a comment
+  on a picture gives the picture's kind, identity, index and image, and no
+  quote.
 
 ## Anchoring
 
@@ -303,13 +570,15 @@ source span.
 
 Anchors keep both forms because each re-anchoring step needs a different
 one. Selections arrive in rendered text, and the browser highlights in
-rendered text. The diff between revisions compares markdown source, so
+rendered text. The diff between revisions compares the source, so
 carrying an anchor through it needs the source span.
 
 To find the source span, the server maps each rendered character back to the
-source. The markdown parser records where every text node starts and ends in
-the source. Most text nodes match their source slice character for
-character. An alignment step handles the places where the renderer changes
+source. An HTML document's rendered text traces to its source directly, as
+described under [Rendering an HTML document](#rendering-an-html-document).
+For a markdown document, the parser records where every text node starts
+and ends in the source. Most text nodes match their source slice character
+for character. An alignment step handles the places where the renderer changes
 the text:
 
 - A paragraph inside a list item or block quote loses each continuation
@@ -353,10 +622,11 @@ match:
    The old offset breaks ties.
 4. Find the quote with whitespace and inline formatting ignored. This
    reuses the whitespace search of md-redline's `findMatchRange`. A second
-   search reads the quote as markdown, so `**bold**` in a quote matches the
-   rendered `bold`. md-redline's exact tier already scores context, but its
-   whitespace and formatting tiers pick the occurrence nearest the offset
-   hint, and its fallbacks take the first match. We add the context scoring
+   search reads the quote through the document's format. `**bold**` in a
+   markdown quote then matches the rendered `bold`, and so will
+   `<b>bold</b>` in an HTML quote. md-redline's exact tier already scores
+   context, but its whitespace and formatting tiers pick the occurrence
+   nearest the offset hint, and its fallbacks take the first match. We add the context scoring
    of step 3 to both searches.
 5. Find the closest approximate match of the quote near the old position,
    with the `approx-string-match` library that the Hypothesis annotator
@@ -478,6 +748,47 @@ each new quote by its text and context, with the browser's offset only as a
 hint, and the browser does the same with stored offsets. The drift
 therefore doesn't misplace comments.
 
+### Comments on pictures
+
+From milestone 4, a reviewer can comment on a whole picture. A *picture* is
+an `img` element or, in an HTML document, an inline `svg` element. A Mermaid
+diagram is not a picture, because its comments follow the rules under
+[Comments on diagrams](#comments-on-diagrams).
+
+A comment on a picture works like this:
+
+- A **Comment** button shows on a picture while the pointer rests on it. A
+  reviewer who selects text inside an inline SVG starts a comment on that
+  text, as anywhere else.
+- The anchor has no quote. It records the picture's *identity*, which is
+  the `src` of an `img` element and the `id` of an inline SVG. It also
+  records the picture's index among the document's pictures, counted in
+  source order, and the SHA-256 of its image.
+- The anchor's source span covers the picture's element, so the agent's
+  `lines` give that element's lines.
+- The highlight is an outline around the picture.
+- The comment's events carry a `picture` field where other comments carry
+  `quote`. The field gives the picture's `kind`, `image` or `svg`, its
+  identity, and its `alt` text when it has one.
+
+Re-anchoring follows the usual step order:
+
+1. Step 1 carries the element's span through the source diff, as for any
+   span.
+2. When a change touched the element, the agent's hint comes next. A hint
+   for a picture is `{"picture": "<identity>"}`, or `removed`.
+3. Without a hint, the server looks among the pictures that a change
+   touched for one with the same identity, and takes the one nearest the
+   old position. When none matches, it looks for a picture with the same
+   image, which finds a picture whose file was renamed.
+4. Otherwise the comment becomes `orphaned`.
+
+A comment whose picture still holds the same image is `placed`, and one
+whose image changed is `moved`. The image alone sets the status, so a hint
+that names a picture with the same image places the comment, unlike a hint
+for text. The comment's card then shows the image
+the comment was made on, as a text comment shows its original quote.
+
 ### What the anchoring experiment showed
 
 We tested these choices on 664 pairs of consecutive committed versions of
@@ -524,9 +835,11 @@ steps:
 
 1. A line diff of the two revisions' source finds the changed regions. It
    reuses md-redline's line diff in `src/lib/diff.ts`. Each changed region
-   then grows to whole top-level blocks, as the markdown parser finds them,
-   on both sides. A region therefore never splits a code fence, a list or a
-   table.
+   then grows to whole units on both sides. A markdown document's units are
+   its top-level blocks, as the markdown parser finds them. An HTML
+   document's units are described under
+   [Diff units of an HTML document](#diff-units-of-an-html-document). A
+   region therefore never splits a code fence, a list or a table.
 2. Inside each changed region, a word diff compares the rendered text of the
    old and new blocks.
 3. The client renders the new revision once. It highlights inserted words in
@@ -543,6 +856,10 @@ These cases fall back to marking whole blocks:
   shows as a removed and an added block, as md-redline does today.
 - Inside a code block, the diff marks changed lines, because code reads by
   line.
+- From milestone 4, the diff also compares pictures by their image's
+  SHA-256, because a changed image leaves the rendered text the same. A
+  picture whose image changed shows its older image struck through before
+  the newer one, which carries the added mark.
 
 A change that only rewraps a paragraph, and so changes only whitespace,
 shows no marks at all, because its line breaks render as spaces. A change
@@ -1026,6 +1343,8 @@ Comment events add these fields:
 - `anchor` is that anchor's status: `placed`, `moved` or `orphaned`. An orphaned comment has no `lines`.
 - `quote` is the text the comment is anchored to. For an orphaned comment,
   it is the text the comment was anchored to before it lost its place.
+  From milestone 4, a comment on a picture carries `picture` in its place,
+  as described under [Comments on pictures](#comments-on-pictures).
 - `author` gives the commenter's name, and whether a person or an agent
   wrote it.
 - `by` gives who resolved or reopened the thread, in the same form as
@@ -1146,6 +1465,13 @@ with the outcome. After that the skill adds these rules:
     publish reopens a closed review, start watching again. Delete a review
     only when the author asks for it.
 
+From milestone 4, the skill adds two rules for HTML documents and pictures.
+An agent that writes an HTML document for review follows the review
+standard, from the reference file that the skill carries. An update passes
+a picture hint for every open comment on a picture whose element or image
+the agent changed, as described under
+[Comments on pictures](#comments-on-pictures).
+
 The author decides when the agent edits and publishes. Each reply tells
 the author what the agent plans, so the author can overrule a change in the
 thread or the terminal before it lands. Reviewers also get a stable document
@@ -1157,8 +1483,9 @@ revisions.
 The tool and the web client reach the server through the endpoints below,
 which the server serves today. The features still to come bring their own
 endpoints, and each joins this table in the change that builds it. Those
-features are `doc-review delete` in milestone 3, and the owner's private
-link and `doc-review login` with their providers.
+features are `doc-review delete` in milestone 3, the owner's private link
+and `doc-review login` with their providers, and the images and picture
+comments of milestone 4, described under [Pictures](#pictures).
 
 | Endpoint | Who calls it | What it does |
 | --- | --- | --- |
@@ -1559,7 +1886,9 @@ this provider.
   Beyond that directory, it reads only the built web client in its own
   installation. Publishing is the only way content reaches it.
 - **Rendering.** rehype-sanitize and DOMPurify use matching allowlists, and
-  Mermaid runs in strict mode.
+  Mermaid runs in strict mode. From milestone 4, an HTML document's scripts
+  never run, and its CSS applies only inside the card that holds it, as
+  described under [HTML documents](#html-documents).
 - **Cross-site requests.** We keep md-redline's checks. The server rejects
   a request whose `Host` header names a host it doesn't list. A request
   without a `Host` header never reaches the check over the network, because
@@ -1583,7 +1912,12 @@ this provider.
   directory. A missing or wrong proof means no server is recorded. The tool
   then starts its own server on `DOC_REVIEW_PORT`, which fails with the
   port-in-use error when the other process holds that port.
+- **Files the tool reads.** From milestone 4, the tool uploads an image
+  file that a document names only when the file sits inside the document's
+  repository, or its folder outside a repository, and holds an image, as
+  described under [Pictures](#pictures).
 - **Limits.** A revision may hold at most 2 MB and a comment at most 10 KB.
+  From milestone 4, an image may hold at most 10 MB.
   The server doesn't limit how often anyone writes. It is an internal tool,
   and only colleagues in the company's tenant can reach it.
 - **Reviewer text reaching the agent.** Every comment reaches the agent's
@@ -1664,6 +1998,17 @@ We write these parts from scratch:
   the browser's visible text outside Mermaid diagrams. The browser side runs
   with code highlighting on, so a highlighter that adds text, such as line
   numbers, fails the test.
+- **HTML documents.** From milestone 4, the parity test also covers the
+  HTML files in the corpus repositories and made-up documents under
+  `test-documents/`. Few HTML files have a git history, so the anchoring
+  test covers HTML documents with made-up pairs under
+  `test-documents/pairs/`. A browser test checks that a document's CSS
+  changes nothing outside the card that holds it.
+- **The review standard and pictures.** From milestone 4, tests give the
+  standard's check one made-up document per rule, and check that the tool
+  refuses to upload a file outside the repository or a file that holds no
+  image. Re-anchoring tests cover comments on pictures whose element, file
+  name or image changed.
 - **API tests.** A fake sign-in provider lets tests act as several users.
 - **Command-line tests.** These cover cursor handling, reconnects, the
   exact output of `watch` and `wait`, and which comments they print.
@@ -1688,9 +2033,11 @@ We write these parts from scratch:
 
 ## Milestones
 
-Milestones 2 and 3 together make up the first version. It runs only from a
-clone of `doc-review-server`, as described under
-[Distribution](#distribution).
+Milestones 2, 3 and 4 together make up the first version. It runs only
+from a clone of `doc-review-server`, as described under
+[Distribution](#distribution). Milestone 4 comes before milestone 3.
+Milestone 3 waits for the tunnel check under [Check results](#check-results),
+and milestone 4 needs nothing from it.
 
 1. **Checks before building.** Four short tests settle the riskiest
    assumptions:
@@ -1713,12 +2060,24 @@ clone of `doc-review-server`, as described under
    milestone, because with the `local` provider only the author can open a
    review. Presence then has nobody else to show, and a review published by
    mistake exposes nothing.
-4. **Later.** Distribution to other authors follows once we decide how they
+4. **HTML documents.** This milestone comes before milestone 3, and it
+   covers these parts:
+   - the HTML format plugin and the review standard, described under
+     [HTML documents](#html-documents);
+   - uploaded images for markdown and HTML documents, described under
+     [Pictures](#pictures);
+   - comments on whole pictures, described under
+     [Comments on pictures](#comments-on-pictures);
+   - the reading of quotes in the format plugin interface, because the
+     quote search reads every quote through the markdown pipeline today.
+5. **Later.** Distribution to other authors follows once we decide how they
    get a server. Other candidates include the `pomerium` provider on a
-   shared VM, local images, questions from the agent to reviewers, mentions
-   of colleagues, and notifications by email or Teams. A second document
-   format first needs a way for its format plugin to read a quote, because
-   the quote search reads every quote through the markdown pipeline.
+   shared VM, questions from the agent to reviewers, comments on a region
+   of a picture, mentions of colleagues, and notifications by email or
+   Teams. HTML pages whose
+   scripts draw their content would need their own design. Their scripts
+   would have to run in a frame on a separate origin, so that they cannot
+   act as the signed-in reviewer.
 
 ### Check results
 
