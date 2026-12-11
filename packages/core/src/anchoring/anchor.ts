@@ -42,6 +42,12 @@ export interface Anchor {
 export interface RevisionText {
   source: string;
   rendered: RenderedText;
+  /**
+   * How the revision's format reads a quote copied from its source, which
+   * is the format plugin's `readQuote`. Without it, a quote reads as
+   * markdown.
+   */
+  readQuote?: (quote: string) => string[];
 }
 
 /** What the browser sends when a reviewer comments on selected text. */
@@ -96,6 +102,7 @@ export function placeSelection(revision: RevisionText, selection: Selection): An
     suffix: selection.suffix,
     hint: selection.offset,
     exclude: rendered.diagrams,
+    readQuote: revision.readQuote,
   });
   return match && textAnchor(rendered, match, 'placed');
 }
@@ -185,6 +192,7 @@ function reanchorText(
     suffix: anchor.suffix,
     hint: mappedHint(base, next, changes),
     exclude: rendered.diagrams,
+    readQuote: next.readQuote,
   };
 
   // Step 2. The agent's quote may name text anywhere, but a repeat inside the

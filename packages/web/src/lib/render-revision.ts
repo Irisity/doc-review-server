@@ -1,7 +1,8 @@
-import { diffRevisions, markdownFormat, type RenderedRevision } from '@doc-review/core';
+import { diffRevisions, formatFor, htmlFormat, type RenderedRevision } from '@doc-review/core';
 import type { PageDiff } from './diff-marks';
 import { highlightCode } from './highlight';
 import { sanitizeRenderedMarkdown } from './sanitize-html';
+import { sanitizeRenderedHtml } from './sanitize-html-document';
 
 /** A revision rendered for the page, with what its diff with another revision needs. */
 export interface PageRevision {
@@ -9,15 +10,35 @@ export interface PageRevision {
   html: string;
   content: string;
   rendered: RenderedRevision;
+  /** The name of the format that rendered the revision, such as `markdown` or `html`. */
+  format: string;
+  /** The code of each Mermaid diagram, in source order, as the server counts the diagrams. */
+  diagramSources: string[];
+}
+
+/**
+ * The HTML the page shows for a revision that the plugin named `format`
+ * rendered to `html`, sanitized a second time. A markdown document's code
+ * gets highlighted first. An HTML document's code keeps its author's styles.
+ */
+export function pageHtml(html: string, format: string): string {
+  return format === htmlFormat.name
+    ? sanitizeRenderedHtml(html)
+    : sanitizeRenderedMarkdown(highlightCode(html));
 }
 
 /**
  * Render a revision's text for the page. `path` is the document's path from
- * its repository's root, which local links resolve against.
+ * its repository's root, which picks the format and which local links
+ * resolve against.
  */
 export function renderRevision(content: string, path: string): PageRevision {
-  const rendered = markdownFormat.render(content, { path });
-  return { html: sanitizeRenderedMarkdown(highlightCode(rendered.html)), content, rendered };
+  const format = formatFor(path);
+  const rendered = format.render(content, { path });
+  const html = pageHtml(rendered.html, format.name);
+  const { text, diagrams } = rendered.rendered;
+  const diagramSources = diagrams.map((diagram) => text.slice(diagram.start, diagram.end).trim());
+  return { html, content, rendered, format: format.name, diagramSources };
 }
 
 /** Render a revision's text for the page, and give only its HTML. */
@@ -37,8 +58,41 @@ export function pageDiff(older: PageRevision, newer: PageRevision, path: string)
   return {
     diff,
     unitCount: newer.rendered.units.length,
-    removedHtml: diff.removedUnits.map((removed) => renderRevisionHtml(removed.source, path)),
+    removedHtml: diff.removedUnits.map((removed) =>
+      removed.context === undefined
+        ? renderRevisionHtml(removed.source, path)
+        : removedInContext(removed.context, removed.source, path, removed.placement?.shared),
+    ),
   };
+}
+
+/**
+ * The HTML of a run of removed units of an HTML document, rendered inside the
+ * start tags of the elements that held it, so a table row parses as a row.
+ * `context` holds one start tag per element, outermost first. The first
+ * `shared` of them are elements that the newer revision's page already has,
+ * so the result starts below them: it holds the run itself when `shared` is
+ * all of `context`, and otherwise the copy of the next element with the rest
+ * of the chain and the run inside.
+ */
+function removedInContext(
+  context: readonly string[],
+  source: string,
+  path: string,
+  shared: number = context.length,
+): string {
+  const template = document.createElement('template');
+  template.innerHTML = renderRevisionHtml(context.join('') + source, path);
+  // The rendered document sits inside the two elements that stand for its
+  // `html` and `body`, and the run inside one element per start tag.
+  const whole = shared >= context.length;
+  const depth = whole ? 2 + context.length : 3 + shared;
+  let element: Element | null = template.content.firstElementChild;
+  for (let level = 1; level < depth && element; level++) {
+    element = element.firstElementChild;
+  }
+  if (!element) return '';
+  return whole ? element.innerHTML : element.outerHTML;
 }
 
 /**

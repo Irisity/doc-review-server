@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { htmlFormat } from '../html/plugin';
 import { markdownFormat } from '../markdown/plugin';
 import { diffRevisions, type RevisionDiff } from './revision-diff';
 
@@ -164,5 +165,119 @@ describe('diffRevisions', () => {
   it('shows the rest of a document that an unclosed code fence swallowed as replaced', () => {
     const result = diff('Intro.\n\nMore.\n', 'Intro.\n\n```\nMore.\n');
     expect(marks(result)).toMatchObject({ added: [1], removed: [[1, 'More.']] });
+  });
+});
+
+function htmlDiff(older: string, newer: string): RevisionDiff {
+  return diffRevisions(
+    { source: older, ...htmlFormat.render(older) },
+    { source: newer, ...htmlFormat.render(newer) },
+  );
+}
+
+describe('diffRevisions on HTML documents', () => {
+  it('shows removed units that sit in different elements as separate runs', () => {
+    const result = htmlDiff(
+      '<p>zero</p><ul><li>beta two</li></ul><p>gamma three</p><p>delta four</p>',
+      '<p>zero</p><p>delta four</p>',
+    );
+    expect(result.removedUnits.map((run) => run.source)).toEqual([
+      '<li>beta two</li>',
+      '<p>gamma three</p>',
+    ]);
+    expect(result.removedUnits.map((run) => run.context?.length)).toEqual([3, 2]);
+  });
+
+  it('keeps the removed rows of one table in one run', () => {
+    const result = htmlDiff(
+      '<p>zero</p><table><tr><td>one</td></tr><tr><td>two</td></tr></table><p>end</p>',
+      '<p>zero</p><p>end</p>',
+    );
+    expect(result.removedUnits).toHaveLength(1);
+    expect(result.removedUnits[0].source).toBe('<tr><td>one</td></tr><tr><td>two</td></tr>');
+    expect(result.removedUnits[0].context).toHaveLength(4);
+  });
+
+  it('keeps the start tags of the holders apart, even when an attribute holds a "<"', () => {
+    const result = htmlDiff(
+      '<section title="a<b"><p>keep</p><p>gone</p></section>',
+      '<section title="a<b"><p>keep</p></section>',
+    );
+    expect(result.removedUnits[0].context).toHaveLength(3);
+    expect(result.removedUnits[0].context?.[2]).toBe('<section title="a<b">');
+  });
+
+  it('places a removed last row beside the remaining row, and a removed paragraph after the table', () => {
+    const row = htmlDiff(
+      '<table><tr><td>one</td></tr><tr><td>two</td></tr></table><p>end</p>',
+      '<table><tr><td>one</td></tr></table><p>end</p>',
+    );
+    expect(row.removedUnits[0].placement).toEqual({ unit: 0, side: 'after', shared: 4, climb: 0 });
+    const paragraph = htmlDiff(
+      '<table><tr><td>one</td></tr></table><p>end</p>',
+      '<table><tr><td>one</td></tr></table>',
+    );
+    expect(paragraph.removedUnits[0].placement).toEqual({
+      unit: 0,
+      side: 'after',
+      shared: 2,
+      climb: 2,
+    });
+  });
+
+  it('places the removed last row of a table after the row above it, not in the next table', () => {
+    const result = htmlDiff(
+      '<table>\n<tr><td>a</td></tr>\n<tr><td>b</td></tr>\n</table>\n<table>\n<tr><td>c</td></tr>\n</table>',
+      '<table>\n<tr><td>a</td></tr>\n</table>\n<table>\n<tr><td>c</td></tr>\n</table>',
+    );
+    expect(result.removedUnits).toHaveLength(1);
+    expect(result.removedUnits[0].placement).toMatchObject({ unit: 0, side: 'after', climb: 0 });
+  });
+
+  it('counts the html and body start tags as shared when the body attributes differ', () => {
+    const result = htmlDiff(
+      '<body class="a"><table><tr><td>a</td></tr><tr><td>b</td></tr></table><p>after</p></body>',
+      '<body class="b"><table><tr><td>a</td></tr></table><p>after</p></body>',
+    );
+    expect(result.removedUnits[0].placement).toEqual({
+      unit: 0,
+      side: 'after',
+      shared: 4,
+      climb: 0,
+    });
+  });
+
+  it('places a whole removed table before the next paragraph', () => {
+    const result = htmlDiff('<table><tr><td>one</td></tr></table><p>end</p>', '<p>end</p>');
+    expect(result.removedUnits[0].placement).toEqual({
+      unit: 0,
+      side: 'before',
+      shared: 2,
+      climb: 0,
+    });
+  });
+
+  it('keeps words removed at the end of a unit with that unit', () => {
+    const result = htmlDiff('<p>One extra</p><p>Two</p>', '<p>One</p><p>Two</p>');
+    expect(result.deleted.map((mark) => [mark.text, mark.atUnitEnd])).toEqual([[' extra', true]]);
+  });
+
+  it('shows an unchanged inline SVG as unchanged when another unit on its line changed', () => {
+    const result = htmlDiff(
+      '<p>one two</p><svg id="s"><path d="M0 0"/></svg>',
+      '<p>one three</p><svg id="s"><path d="M0 0"/></svg>',
+    );
+    expect(result.inserted).toHaveLength(1);
+    expect(result.addedUnits).toEqual([]);
+    expect(result.removedUnits).toEqual([]);
+  });
+
+  it('still shows a changed inline SVG as removed and added', () => {
+    const result = htmlDiff(
+      '<p>one two</p><svg id="s"><path d="M0 0"/></svg>',
+      '<p>one three</p><svg id="s"><path d="M1 1"/></svg>',
+    );
+    expect(result.addedUnits).toHaveLength(1);
+    expect(result.removedUnits).toHaveLength(1);
   });
 });

@@ -6,7 +6,7 @@ import {
   CLIENT_HEADER,
   compareVersions,
   isVersion,
-  markdownFormat,
+  formatFor,
   MAX_NONCE_LENGTH,
   NONCE_HEADER,
   UPDATE_INSTRUCTION,
@@ -168,7 +168,7 @@ export function createApp(options: AppOptions): Hono {
   }
 
   const now = options.now ?? (() => new Date());
-  const anchoring = new Anchoring(store, markdownFormat);
+  const anchoring = new Anchoring(store, formatFor);
   const comments = new Comments({ store, anchoring, now, newId: () => randomId('c') });
   const hub = new EventHub();
   store.onEventsCommitted((reviewIds) => {
@@ -247,7 +247,7 @@ export function createApp(options: AppOptions): Hono {
       const result = publish(
         {
           store,
-          format: markdownFormat,
+          formatFor,
           now,
           newId: randomId,
           sha256: (text) => createHash('sha256').update(text).digest('hex'),

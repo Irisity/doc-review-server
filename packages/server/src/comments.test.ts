@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  formatFor,
   markdownFormat,
   MAX_COMMENT_BYTES,
   type AnchorHint,
@@ -35,7 +36,7 @@ let documentId: string;
 
 beforeEach(() => {
   store = new Store(':memory:');
-  anchoring = new Anchoring(store, markdownFormat);
+  anchoring = new Anchoring(store, formatFor);
   clock = Date.parse('2026-12-04T10:00:00Z');
   ids = 0;
   comments = new Comments({
@@ -57,7 +58,7 @@ function publishPlan(content: string, anchors?: Map<string, AnchorHint>) {
   return publish(
     {
       store,
-      format: markdownFormat,
+      formatFor,
       now: () => new Date((clock += 1000)),
       newId: (prefix) => `${prefix}_${++ids}`,
       sha256: (text) => createHash('sha256').update(text).digest('hex'),
@@ -77,7 +78,7 @@ function publishFile(request: Parameters<typeof publish>[2]) {
   return publish(
     {
       store,
-      format: markdownFormat,
+      formatFor,
       now: () => new Date((clock += 1000)),
       newId: (prefix) => `${prefix}_${++ids}`,
       sha256: (text) => createHash('sha256').update(text).digest('hex'),

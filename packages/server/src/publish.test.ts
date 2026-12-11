@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { markdownFormat } from '@doc-review/core';
+import { formatFor } from '@doc-review/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { User } from './user';
 import {
@@ -35,11 +35,11 @@ function run(request: Partial<PublishRequest> & { files: PublishFile[] }, user: 
   return publish(
     {
       store,
-      format: markdownFormat,
+      formatFor,
       now: () => new Date(clock),
       newId: (prefix) => `${prefix}_${++ids}`,
       sha256: (text) => createHash('sha256').update(text).digest('hex'),
-      anchoring: new Anchoring(store, markdownFormat),
+      anchoring: new Anchoring(store, formatFor),
     },
     user,
     { newReview: false, ...request },

@@ -1,7 +1,8 @@
 /**
  * The interface between a document format and the rest of doc-review. The
- * server and the web client reach the renderer only through it, so a later
- * format, such as HTML or AsciiDoc, adds a plugin and changes nothing else.
+ * server and the web client reach the renderer only through it, and
+ * `formatFor` picks a document's plugin from its path. A later format, such
+ * as AsciiDoc, adds a plugin and changes nothing else.
  */
 
 /**
@@ -74,8 +75,11 @@ export interface RenderContext {
 
 /**
  * One block that the diff between two revisions compares as a whole, such as
- * a paragraph, a list or a code block. A revision's units are the top-level
- * blocks of its HTML, in order, one per top-level element.
+ * a paragraph, a list or a code block. A markdown revision's units are the
+ * top-level blocks of its HTML, one per top-level element. An HTML revision's
+ * units are its innermost blocks, which the page finds by the
+ * `data-diff-unit` attribute. Either way the units are in order and never
+ * overlap.
  */
 export interface DiffUnit {
   /**
@@ -98,6 +102,19 @@ export interface DiffUnit {
   start: number;
   /** Where the block's text ends in the rendered text, exclusive. */
   end: number;
+  /**
+   * The start tags of the elements that hold the unit, one per element and
+   * outermost first, for a format whose units sit inside other elements,
+   * such as a table row in an HTML document. A removed unit renders inside
+   * them, so it parses as it did in its revision. A markdown unit has none.
+   */
+  context?: string[];
+  /**
+   * The position, in document order, of the element that holds the unit,
+   * for a format that gives a unit a `context`. Units with the same `parent`
+   * sit in the same element, such as the rows of one table.
+   */
+  parent?: number;
 }
 
 /** One revision rendered for reading. */
@@ -105,7 +122,7 @@ export interface RenderedRevision {
   /** Sanitized HTML, with source positions on its blocks. */
   html: string;
   rendered: RenderedText;
-  /** The top-level blocks of `html`, in order, which the diff between revisions compares. */
+  /** The blocks of `html`, in order, which the diff between revisions compares. */
   units: DiffUnit[];
 }
 
@@ -130,4 +147,10 @@ export interface FormatPlugin {
   sourceSpan(rendered: RenderedText, start: number, end: number): SourceSpan | null;
   /** The source lines that a non-empty source span covers. */
   sourceLines(source: string, span: SourceSpan): LineRange;
+  /**
+   * The ways a reader could see a quote that an agent copied from the source,
+   * such as `bold` for the markdown `**bold**`. The quote may also appear as
+   * it is, so callers try it first. Readings never repeat, and any may be blank.
+   */
+  readQuote(quote: string): string[];
 }

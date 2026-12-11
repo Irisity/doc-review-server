@@ -2,7 +2,7 @@
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { markdownFormat } from '@doc-review/core';
+import { formatFor, markdownFormat } from '@doc-review/core';
 import {
   CORPUS,
   MADE_UP_DOCUMENTS,
@@ -37,8 +37,8 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function browserText(html: string): Promise<string> {
-  return page.evaluate((h) => window.visibleTextOf(h), html);
+async function browserText(html: string, format = 'markdown'): Promise<string> {
+  return page.evaluate(([h, f]) => window.visibleTextOf(h, f), [html, format] as const);
 }
 
 interface Mismatch {
@@ -50,9 +50,10 @@ interface Mismatch {
 
 /** Where the server's and the browser's text first differ, or null when they match. */
 async function compare(document: TestDocument): Promise<Mismatch | null> {
-  const source = markdownFormat.normalize(document.source);
-  const { html, rendered } = markdownFormat.render(source);
-  const browser = await browserText(html);
+  const format = formatFor(document.name);
+  const source = format.normalize(document.source);
+  const { html, rendered } = format.render(source);
+  const browser = await browserText(html, format.name);
   if (browser === rendered.text) return null;
   let at = 0;
   while (at < browser.length && browser[at] === rendered.text[at]) at++;

@@ -74,6 +74,9 @@ Each entry names the md-redline code first and this repository's copy second.
   - A `file://` link with a host, such as a link to a network share, becomes
     the path `//host/path` and gets `data-mdr-local-other`, where md-redline
     treated it as external and kept its address.
+  - A link to an HTML file, ending in `.html` or `.htm`, gets
+    `data-mdr-local-md` as a link to a markdown file does, because the review
+    page opens both as documents. The extension matches in any case.
   - Its tests follow those changes. They drop the tests of `posixResolve` and
     of document paths that hold backslashes, which the server refuses. They
     replace the test that left a query-only link and a site-root link as
@@ -119,12 +122,17 @@ Each entry names the md-redline code first and this repository's copy second.
   - It rewrites the comment above the theme map to describe the page's themes.
   - It turns on `suppressErrorRendering`, so a diagram that can't be drawn
     leaves no error graphic on the page.
+  - It drops `hasMermaidBlocks`, which nothing calls once `useMermaidRenderer`
+    takes the list of diagrams.
 - `src/hooks/useMermaidRenderer.ts` is
   `packages/web/src/hooks/useMermaidRenderer.ts`. The copy has these changes:
   - It turns off one React hooks lint rule for the file, which md-redline's
     lint configuration allows.
   - It exports `MERMAID_RENDER_DEBOUNCE_MS`, so a test can wait that long on a
     fake clock.
+  - It takes the list of each diagram's code, from the server's rendered text,
+    in place of the markdown text. It drops `extractMermaidSources` and the
+    `hasMermaidBlocks` check, which only the markdown text needed.
 - `src/components/TableOfContents.tsx` is
   `packages/web/src/components/TableOfContents.tsx`. The copy has these
   changes:

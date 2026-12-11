@@ -143,7 +143,8 @@ export class PublishError extends Error {
 
 export interface PublishDependencies {
   store: PublishStore;
-  format: FormatPlugin;
+  /** The format of the document at a path, which converts its text. */
+  formatFor: (path: string) => FormatPlugin;
   now: () => Date;
   newId: (prefix: 'r' | 'd') => string;
   sha256: (text: string) => string;
@@ -177,9 +178,9 @@ export function publish(
   user: User,
   request: PublishRequest,
 ): PublishResult {
-  const { store, format } = deps;
+  const { store, formatFor } = deps;
   const files = request.files.map((file, index) => {
-    const content = format.normalize(file.content);
+    const content = formatFor(file.path).normalize(file.content);
     if (encoder.encode(content).length > MAX_REVISION_BYTES) {
       throw new PublishError(
         'revision-too-large',

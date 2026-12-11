@@ -13,7 +13,7 @@ const DEFAULT_PORT = 6380;
 
 const HELP = `Usage: doc-review <command> [options]
 
-Publishes markdown documents for review on a doc-review server.
+Publishes markdown and HTML documents for review on a doc-review server.
 
 Commands:
   publish   Upload files as new revisions, and print the review's link.

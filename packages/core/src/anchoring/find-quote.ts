@@ -38,8 +38,8 @@ export interface TextRange {
  *
  * - `exact`: the quote's characters, as they are.
  * - `whitespace`: the quote's words, with any run of whitespace between them.
- * - `formatting`: the quote read as markdown, such as `**bold**` read as
- *   `bold`, exactly or with any whitespace.
+ * - `formatting`: the quote read in the revision's format, such as the
+ *   markdown `**bold**` read as `bold`, exactly or with any whitespace.
  */
 export type MatchTier = 'exact' | 'whitespace' | 'formatting';
 
@@ -71,6 +71,11 @@ export interface QuoteContext {
    * character must not touch another word character in the text.
    */
   bounded?: { start: boolean; end: boolean };
+  /**
+   * The readings of a quote that may hold the source's formatting, from the
+   * revision's format. Without it, the quote reads as markdown.
+   */
+  readQuote?: (quote: string) => string[];
 }
 
 /**
@@ -99,7 +104,7 @@ export function findQuote(
   if (exact) return { ...exact, tier: 'exact' };
   const whitespace = best(text, capMatches(flexibleMatches(text, quote), context), context);
   if (whitespace) return { ...whitespace, tier: 'whitespace' };
-  for (const reading of quoteReadings(quote)) {
+  for (const reading of (context.readQuote ?? quoteReadings)(quote)) {
     if (reading === quote || reading.trim() === '') continue;
     const formatted =
       best(text, capMatches(allOccurrences(text, reading), context), context) ??

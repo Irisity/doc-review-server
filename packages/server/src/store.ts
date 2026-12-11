@@ -427,6 +427,13 @@ export class Store implements PublishStore, CommentStore, ReviewStore {
     return row?.content as string | undefined;
   }
 
+  documentPath(documentId: string): string | undefined {
+    const row = this.db.prepare('SELECT path FROM documents WHERE id = ?').get(documentId) as
+      | Row
+      | undefined;
+    return row?.path as string | undefined;
+  }
+
   revisionHash(documentId: string, number: number): string | undefined {
     const row = this.db
       .prepare('SELECT sha256 FROM revisions WHERE document_id = ? AND number = ?')

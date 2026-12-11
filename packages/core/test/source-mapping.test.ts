@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markdownFormat } from '../src/markdown/plugin';
+import { formatFor } from '../src/formats';
 import { CORPUS, MADE_UP_DOCUMENTS, NO_CORPUS, readDocuments } from './documents';
 import { checkTrace } from './source-check';
 
@@ -8,8 +8,8 @@ import { checkTrace } from './source-check';
 // text differs, so these tests count every such character as a failure.
 
 /** Runs of visible rendered text that the trace doesn't reach. */
-function untracedRuns(source: string): string[] {
-  const { rendered } = markdownFormat.render(source);
+function untracedRuns(name: string, source: string): string[] {
+  const { rendered } = formatFor(name).render(source);
   const runs: string[] = [];
   let run = '';
   for (let i = 0; i < rendered.text.length; i++) {
@@ -30,19 +30,20 @@ describe('source mapping on the made-up documents', () => {
   it.each(documents.map((document) => [document.name, document] as const))(
     '%s traces every character to source that renders as it',
     (_, document) => {
-      const source = markdownFormat.normalize(document.source);
-      expect(checkTrace(source, markdownFormat.render(source).rendered).wrong).toEqual([]);
+      const format = formatFor(document.name);
+      const source = format.normalize(document.source);
+      expect(checkTrace(source, format.render(source).rendered).wrong).toEqual([]);
     },
   );
 
   it.each(documents.map((document) => [document.name, document] as const))(
     '%s leaves only generated text untraced',
     (_, document) => {
-      const source = markdownFormat.normalize(document.source);
+      const source = formatFor(document.name).normalize(document.source);
       // The footnote section's heading, its back link and the footnote's
       // number are the only text the renderer writes itself.
       const generated = document.name === 'inline.md' ? ['1', 'Footnotes', '↩'] : [];
-      expect(untracedRuns(source)).toEqual(generated);
+      expect(untracedRuns(document.name, source)).toEqual(generated);
     },
   );
 });
@@ -55,8 +56,9 @@ describe.skipIf(!CORPUS)(
       let traced = 0;
       const wrong: { name: string; char: string; source: string }[] = [];
       for (const document of readDocuments(CORPUS!)) {
-        const source = markdownFormat.normalize(document.source);
-        const report = checkTrace(source, markdownFormat.render(source).rendered);
+        const format = formatFor(document.name);
+        const source = format.normalize(document.source);
+        const report = checkTrace(source, format.render(source).rendered);
         visible += report.visible;
         traced += report.traced;
         for (const w of report.wrong) wrong.push({ name: document.name, ...w });

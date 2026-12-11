@@ -10,6 +10,16 @@ export { MAX_COMMENT_BYTES } from './comments';
 export { normalizeLineEndings } from './line-endings';
 export { sourceLines, sourceSpan } from './source-span';
 export { markdownFormat, renderMarkdownRevision, MARKDOWN_RENDER_OPTIONS } from './markdown/plugin';
+export { htmlFormat, readHtmlQuote } from './html/plugin';
+export { formatFor } from './formats';
+export { BODY_CLASS, DIFF_UNIT_ATTRIBUTE, ROOT_CLASS, renderHtmlRevision } from './html/render';
+export { ID_PREFIX } from './html/sanitize';
+export {
+  RESERVED_DATA_NAMES,
+  RESERVED_DATA_PREFIXES,
+  isReservedDataAttribute,
+} from './html/reserved-attributes';
+export { browserTrimUrl } from './markdown/rewriteLocalUrls';
 export { renderMarkdown, renderMarkdownTree } from './markdown/pipeline';
 export type { RenderOptions, RenderedMarkdown } from './markdown/pipeline';
 export {
@@ -49,6 +59,7 @@ export type {
   DeletedText,
   DiffInput,
   InsertedText,
+  RemovedPlacement,
   RemovedUnits,
   RevisionDiff,
 } from './diff/revision-diff';

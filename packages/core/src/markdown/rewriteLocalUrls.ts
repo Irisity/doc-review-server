@@ -214,6 +214,12 @@ export function resolveInRepository(classified: LocalUrl, baseDir: string | null
   return out.join('/') + trailingSlash;
 }
 
+/**
+ * The extensions of the files that open as documents of the review: markdown,
+ * and from milestone 4 HTML.
+ */
+const DOCUMENT_EXTENSIONS = new Set(['.md', '.html', '.htm']);
+
 /** The attributes only this rewriter may set; the viewers act on them. */
 const REWRITER_ATTRS = ['dataMdrLocalMd', 'dataMdrFragment', 'dataMdrLine', 'dataMdrLocalOther'];
 
@@ -273,7 +279,7 @@ function rewriteAnchor(node: Element, baseDir: string | null, fileName: string |
   // A file in the repository may be a document the review holds even when its
   // name doesn't end in .md, such as README, so it keeps its fragment and line
   // for the web client to open.
-  if (getExt(classified.path) === '.md') {
+  if (DOCUMENT_EXTENSIONS.has(getExt(classified.path).toLowerCase())) {
     props['dataMdrLocalMd'] = inRepository;
   } else {
     props['dataMdrLocalOther'] = inRepository;
@@ -288,8 +294,8 @@ function rewriteAnchor(node: Element, baseDir: string | null, fileName: string |
 }
 
 /**
- * Mark local links for the web client. A link to a markdown file in the same
- * repository gets the file's path from the repository's root in
+ * Mark local links for the web client. A link to a markdown or HTML file in the
+ * same repository gets the file's path from the repository's root in
  * `data-mdr-local-md`, and any other local link gets `data-mdr-local-other`.
  * Both lose their href. A link to a file in the repository keeps its fragment
  * and line, whatever the file's name. Images stay as written.

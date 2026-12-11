@@ -1,4 +1,4 @@
-import { diffRevisions, markdownFormat } from '../src/index';
+import { diffRevisions, markdownFormat, type FormatPlugin } from '../src/index';
 import { tokenize } from '../src/diff/word-diff';
 
 /**
@@ -34,9 +34,13 @@ function sameCounts(a: Map<string, number>, b: Map<string, number>): boolean {
  * without the added ones. Its marks must also lie inside the newer text, and
  * the added text must not overlap.
  */
-export function checkDiff(before: string, after: string): string[] {
-  const older = { source: before, ...markdownFormat.render(before) };
-  const newer = { source: after, ...markdownFormat.render(after) };
+export function checkDiff(
+  before: string,
+  after: string,
+  format: FormatPlugin = markdownFormat,
+): string[] {
+  const older = { source: before, ...format.render(before) };
+  const newer = { source: after, ...format.render(after) };
   const diff = diffRevisions(older, newer);
   const problems: string[] = [];
   const length = diff.text.length;

@@ -1,7 +1,8 @@
 # doc-review-server
 
-doc-review-server lets an author review their own markdown documents in a browser, while their
-Claude Code or Codex agent publishes each revision and answers the comments.
+doc-review-server lets an author review their own markdown and HTML documents in a browser, while
+their Claude Code or Codex agent publishes each revision and answers the comments. A file whose name
+ends in `.html` or `.htm` renders as HTML, and any other file renders as markdown.
 [The design](docs/design.md) describes how it works. The plan for the milestone in progress is
 under `docs/plans/`.
 
@@ -225,7 +226,9 @@ four:
 node scripts/build-corpus.mjs ~/doc-review-corpus ~/innovi/irisplus-ent ~/innovi/rnd-workflow ~/innovi/common-audit-log ~/innovi/go-common
 ```
 
-To rebuild the corpus after those repositories change, delete the folder and run the command
-again. `npm test` runs the corpus tests whenever the corpus folder exists, and also when
+To rebuild the corpus, delete the folder and run the command again. Rebuild it after those
+repositories change, and after `scripts/build-corpus.mjs` changes which files it collects. A corpus
+that holds no `.html` files leaves HTML uncovered while its tests still pass, so rebuild a corpus
+that has none. `npm test` runs the corpus tests whenever the corpus folder exists, and also when
 `DOC_REVIEW_CORPUS` is set, in which case they fail if its folder is missing. Run them before you
 call a change to `packages/core` or `packages/web` done. `AGENTS.md` tells agents to do that.

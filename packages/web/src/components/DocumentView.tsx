@@ -1,3 +1,4 @@
+import { DIFF_UNIT_ATTRIBUTE, htmlFormat, ID_PREFIX } from '@doc-review/core';
 import { memo, useEffect, useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { useMermaidRenderer } from '../hooks/useMermaidRenderer';
 import {
@@ -13,7 +14,7 @@ import {
   paintDiffText,
   type PageDiff,
 } from '../lib/diff-marks';
-import { assignHeadingIds } from '../lib/heading-slugs';
+import { assignHeadingIds, uniqueSlugs } from '../lib/heading-slugs';
 import { lineStartOffset } from '../lib/render-revision';
 import { DIFF_REMOVED_ATTRIBUTE } from '../lib/visible-text';
 import type { TocHeading } from './TableOfContents';
@@ -42,8 +43,10 @@ export interface LocalLink {
 interface Props {
   /** The revision's sanitized HTML. */
   html: string;
-  /** The revision's text, which diagrams and line targets read. */
+  /** The revision's text, which line targets read. */
   source: string;
+  /** The name of the format that rendered the revision, as `PageRevision` gives it. */
+  format: string;
   theme: 'light' | 'dark';
   /** Where to scroll after this HTML is shown, or null to start at the top. */
   scrollTarget: ScrollTarget | null;
@@ -63,6 +66,8 @@ interface Props {
   onPainted?: (unpainted: ReadonlySet<string>) => void;
   /** The diff to mark on this revision, which is its newer side, or null to show it in full. */
   diff?: PageDiff | null;
+  /** The code of each Mermaid diagram, in source order. */
+  diagramSources: readonly string[];
 }
 
 const NO_HIGHLIGHTS: readonly Highlight[] = [];
@@ -75,6 +80,7 @@ const NO_HIGHLIGHTS: readonly Highlight[] = [];
 export const DocumentView = memo(function DocumentView({
   html,
   source,
+  format,
   theme,
   scrollTarget,
   onHeadings,
@@ -86,10 +92,11 @@ export const DocumentView = memo(function DocumentView({
   onHighlightClick,
   onPainted,
   diff = null,
+  diagramSources,
 }: Props) {
   const ownRef = useRef<HTMLElement>(null);
   const containerRef = articleRef ?? ownRef;
-  const diagrams = useMermaidRenderer(source, theme);
+  const diagrams = useMermaidRenderer(diagramSources, theme);
   // The HTML the content effect last put in the article.
   const renderedHtml = useRef<string | null>(null);
   // The HTML the scroll effect last handled.
@@ -120,7 +127,8 @@ export const DocumentView = memo(function DocumentView({
     const htmlChanged = renderedHtml.current !== html;
     renderedHtml.current = html;
     container.innerHTML = html;
-    assignHeadingIds(container);
+    if (format === htmlFormat.name) assignMissingHeadingIds(container);
+    else assignHeadingIds(container);
     // The diff's offsets count the revision's text, which a drawn diagram changes.
     if (diff) paintDiffText(container, diff);
     // Every Mermaid code block counts toward a diagram's index, drawn or not,
@@ -143,6 +151,7 @@ export const DocumentView = memo(function DocumentView({
         element.textContent = `The diagram can't be drawn: ${diagram.error}`;
         pre.replaceWith(element);
       }
+      if (element !== pre) keepPageAttributes(pre, element);
       markDiagram(element, diagramElements.length);
       diagramElements.push(element);
     }
@@ -167,7 +176,18 @@ export const DocumentView = memo(function DocumentView({
         behavior: scrollBehavior(scrolledTo.current),
       });
     }
-  }, [html, source, diagrams, onHeadings, highlights, selection, onPainted, containerRef, diff]);
+  }, [
+    html,
+    source,
+    format,
+    diagrams,
+    onHeadings,
+    highlights,
+    selection,
+    onPainted,
+    containerRef,
+    diff,
+  ]);
 
   // The active thread's highlights get `data-active`, without a repaint.
   useLayoutEffect(() => {
@@ -234,6 +254,32 @@ export const DocumentView = memo(function DocumentView({
   );
 });
 
+/**
+ * Give each heading of an HTML document that has no id a slug of its text,
+ * so the outline can link to it. A heading keeps the id its author gave it,
+ * because the document's own links and CSS use that id.
+ */
+function assignMissingHeadingIds(container: HTMLElement): void {
+  const headings = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+  const slugs = uniqueSlugs(headings.map((heading) => heading.textContent || ''));
+  headings.forEach((heading, index) => {
+    if (heading.id || container.ownerDocument.getElementById(slugs[index])) return;
+    heading.id = slugs[index];
+  });
+}
+
+/**
+ * Keep the attributes that the page and the document's links need on the
+ * element that replaces a diagram's code block: the diff's unit mark, the
+ * source span and the `id` that a link to the diagram names.
+ */
+function keepPageAttributes(from: Element, to: Element): void {
+  for (const name of [DIFF_UNIT_ATTRIBUTE, 'data-src-start', 'data-src-end', 'id']) {
+    const value = from.getAttribute(name);
+    if (value !== null) to.setAttribute(name, value);
+  }
+}
+
 /** The element a scroll target names in the shown revision, or null. */
 function findTarget(container: HTMLElement, source: string, target: ScrollTarget): Element | null {
   if (target.change !== undefined) {
@@ -246,8 +292,12 @@ function findTarget(container: HTMLElement, source: string, target: ScrollTarget
     } catch {
       // Keep the fragment as written.
     }
-    const byId = container.ownerDocument.getElementById(id);
-    if (byId && container.contains(byId)) return byId;
+    // An HTML document's ids carry the sanitizer's prefix, and a link from
+    // another document names the id as its author wrote it.
+    for (const candidate of [id, `${ID_PREFIX}${id}`]) {
+      const byId = container.ownerDocument.getElementById(candidate);
+      if (byId && container.contains(byId)) return byId;
+    }
   }
   if (target.line !== undefined) {
     const offset = lineStartOffset(source, target.line);

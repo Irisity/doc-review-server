@@ -137,8 +137,3 @@ export async function renderMermaidBlock(
   );
   return queuedRender;
 }
-
-/** Quick check if clean markdown contains any mermaid fenced code blocks */
-export function hasMermaidBlocks(markdown: string): boolean {
-  return /^```mermaid\s*$/m.test(markdown);
-}

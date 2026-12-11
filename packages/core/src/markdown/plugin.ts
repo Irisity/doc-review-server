@@ -5,6 +5,7 @@ import { HIDDEN_COMMENT_PREFIXES } from './hidden-comment-prefixes';
 import { renderMarkdownTree, type RenderOptions } from './pipeline';
 import { buildRenderedText } from './rendered-text';
 import { markdownDiffUnits } from './diff-units';
+import { quoteReadings } from '../anchoring/readings';
 
 /**
  * The options every revision renders with. The server and the browser must
@@ -36,4 +37,5 @@ export const markdownFormat: FormatPlugin = {
   render: renderMarkdownRevision,
   sourceSpan,
   sourceLines,
+  readQuote: quoteReadings,
 };

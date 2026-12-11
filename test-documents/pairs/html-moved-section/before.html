@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Storage plan</title>
+</head>
+<body>
+<h1>Storage plan</h1>
+<p>The storage layer keeps every revision that an author publishes. Readers can
+open any older revision from the history menu.</p>
+<section id="database">
+  <h2>Database</h2>
+  <p>The server stores every revision in one SQLite file on disk. A backup copies
+  that file while the server keeps running, because SQLite allows a reader
+  next to the writer.</p>
+  <p>Each table has a short name and a primary key made of text.</p>
+</section>
+<section id="retention">
+  <h2>Retention</h2>
+  <p>Old revisions stay until somebody deletes the whole review. Nothing expires
+  on its own, so the file only grows.</p>
+</section>
+<section id="backups">
+  <h2>Backups</h2>
+  <p>Operators run the backup command once a night. The command writes a copy
+  next to the database and keeps the last seven copies.</p>
+</section>
+<section id="questions">
+  <h2>Open questions</h2>
+  <p>Should the server compress revisions that nobody has opened for a year?</p>
+</section>
+</body>
+</html>

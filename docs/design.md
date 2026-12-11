@@ -91,8 +91,8 @@ The design has these non-goals:
   that revision. A comment sent to the agent reaches it as soon as it is
   posted, so nobody needs a separate button to submit a batch.
 - A document's **format** is markdown or HTML, and its path decides which.
-  A path that ends in `.html` or `.htm` names an HTML document from
-  milestone 4, as described under [HTML documents](#html-documents). Every
+  A path that ends in `.html` or `.htm`, in any case, names an HTML
+  document, as described under [HTML documents](#html-documents). Every
   other path names a markdown document.
 - An **anchor** ties a comment to the text it is about. It holds the quoted
   text, about 40 characters of text on each side, and the position where the
@@ -286,10 +286,9 @@ removes no line breaks.
 
 ### Format plugins
 
-The server and web client reach the renderer through a format interface. Both use the markdown plugin for
-every document today. From milestone 4, both choose a document's plugin from
-its path, as the **format** term describes. A format plugin provides these
-functions:
+The server and web client reach the renderer through a format interface.
+Both choose a document's plugin from its path, as the **format** term
+describes. A format plugin provides these functions:
 
 - converting a revision's text into the form the server stores, such as
   markdown with every line ending converted, as described above;
@@ -306,22 +305,16 @@ functions:
   blocks;
 - reading a quote that the agent copied from the source as a reader would
   see it, as step 4 of re-anchoring under [Anchoring](#anchoring) needs.
-  Milestone 4 adds this function, which the markdown pipeline provides
-  today without going through the interface.
 
-The markdown plugin wraps md-redline's pipeline. Milestone 4 adds an HTML
-plugin, and a later format, such as AsciiDoc, would add a plugin of its own.
+The markdown plugin wraps md-redline's pipeline. The HTML plugin is the
+second, and a later format, such as AsciiDoc, would add a plugin of its own.
 
 ### HTML documents
 
-Milestone 4 adds a format plugin for HTML documents. HTML is the format for
-documents that only people read, such as summaries, overviews and
-presentations, which often lean on diagrams and pictures. Markdown stays
-the format for documents that agents read, alone or with people.
-
-Until milestone 4, the server renders an HTML file as markdown. The page
-then loses its styles, and the CSS inside its `<style>` element shows as
-text on the page.
+The HTML plugin renders HTML documents. HTML is the format for documents
+that only people read, such as summaries, overviews and presentations,
+which often lean on diagrams and pictures. Markdown stays the format for
+documents that agents read, alone or with people.
 
 The tool and the skill publish an HTML file as they publish a markdown file.
 The format follows from the path, so the store needs no new column.
@@ -381,20 +374,21 @@ images the publish names. It refuses the whole publish with 400 for a
 break of rules 1 to 8, and `invalidParams` names each break. A refused publish stores nothing for any
 of its files.
 
-The skill carries the standard in a reference file. An agent that writes an
-HTML document for review therefore follows the standard from the start.
-Markdown documents have no such standard.
+From milestone 4, the skill carries the standard in a reference file. An
+agent that writes an HTML document for review then follows the standard from
+the start. Markdown documents have no such standard.
 
 #### Rendering an HTML document
 
 The HTML plugin parses a revision with rehype's HTML parser, which records
 where each element and each text node starts and ends in the source. It
-renders the document's body into the card that holds the document, together
-with the document's styles, as described under
-[Styles of an HTML document](#styles-of-an-html-document). It returns the
-addresses of the Google Fonts stylesheets that the document links beside
-the HTML, for the page to load. It drops the whole `head` element, with
-its `link` elements, its title and its `meta` elements.
+renders the document's body into the card that holds the document. It drops
+the whole `head` element, with its `link` elements, its title and its `meta`
+elements. From milestone 4, the plugin also renders the document's styles into
+the card, as described under
+[Styles of an HTML document](#styles-of-an-html-document). From milestone 4,
+it returns the addresses of the Google Fonts stylesheets that the document
+links beside the HTML, for the page to load.
 
 The rendered text is the text of the body's text nodes in document order,
 as the source writes them. It leaves out text that a reader never sees as
@@ -434,10 +428,12 @@ is how Mermaid's own documentation embeds a diagram in a page. Comments on
 it follow the rules under [Comments on diagrams](#comments-on-diagrams), with
 the `pre` element in place of the fenced block.
 
-Links follow the rules under [Rendering](#rendering). From milestone 4, a
-link to an HTML document that the review holds opens that document in the
-review page, from a markdown document as well as from an HTML one. The
-outline lists the document's `h1` to `h6` headings.
+Links follow the rules under [Rendering](#rendering). A link to an HTML
+document that the review holds opens that document in the review page, from
+a markdown document as well as from an HTML one. The outline lists the
+document's `h1` to `h6` headings. A heading keeps the id its author gave
+it, because the document's own links use it, and a heading without one
+gets a slug of its text, as in markdown.
 
 A `data:` image counts toward the document's 2 MB, so a document with
 large pictures names local image files. `doc-review publish` uploads those,
@@ -445,10 +441,14 @@ as described under [Pictures](#pictures).
 
 #### Styles of an HTML document
 
-The plugin keeps the document's CSS, because a report's layout carries
-meaning, such as question cards colored by who must answer them. It
-rewrites the CSS so that it applies only inside the card that holds the
-document:
+Today the plugin drops `style` elements. It keeps `style` attributes
+without the rewriting below, except that it drops their `user-select` and
+`pointer-events` declarations.
+
+From milestone 4, the plugin keeps the document's CSS, because a report's
+layout carries meaning, such as question cards colored by who must answer
+them. It rewrites the CSS so that it applies only inside the card that holds
+the document:
 
 - The card holds two elements in place of the document's `html` and `body`
   elements, with their attributes. Selectors that name `html`, `:root` or
@@ -483,9 +483,9 @@ CSS changes only how the document looks, and never its rendered text, so
 the server ignores it. Text that the CSS hides, or that sits in a closed
 `details` element, is still part of the rendered text. A reviewer cannot
 select hidden text, and must open a closed `details` element to select the
-text inside it. Re-anchoring can place a comment on either. A click on the
-comment's card opens the `details` element that holds it. A comment on
-text that the CSS hides has a card but no visible highlight.
+text inside it. Re-anchoring can place a comment on either. From milestone 4,
+a click on the comment's card opens the `details` element that holds it. A
+comment on text that the CSS hides has a card but no visible highlight.
 
 Two other ways to keep the CSS were considered and dropped:
 
@@ -500,9 +500,9 @@ Two other ways to keep the CSS were considered and dropped:
 #### Presentations
 
 A presentation puts each slide in a `section` element with the class
-`slide`. The review page shows the slides one under another, with each
-slide's number beside it, and the outline lists each slide by its first
-heading. The slide numbers are not part of the rendered text. A
+`slide`. From milestone 4, the review page shows the slides one under
+another, with each slide's number beside it, and the outline lists each slide
+by its first heading. Those numbers are not part of the rendered text. A
 presentation needs no script to move between slides, because the reviewer
 scrolls. The standard refuses the script that a deck usually carries for
 that.
@@ -523,7 +523,9 @@ HTML document's units are its innermost blocks:
   therefore shows as a removed row and an added row.
 
 The word diff treats every run of whitespace as equal, so a change that only
-re-indents the source shows no marks. A removed unit renders inside the
+re-indents the source shows no marks. A word never spans two units, because
+two blocks of an HTML document may meet with no whitespace between their
+texts. A removed unit renders inside the
 elements that held it in the older revision, so the report's CSS and the
 table it sat in still apply to it.
 
@@ -654,8 +656,8 @@ match:
 4. Find the quote with whitespace and inline formatting ignored. This
    reuses the whitespace search of md-redline's `findMatchRange`. A second
    search reads the quote through the document's format. `**bold**` in a
-   markdown quote then matches the rendered `bold`, and so will
-   `<b>bold</b>` in an HTML quote. md-redline's exact tier already scores
+   markdown quote then matches the rendered `bold`, and `<b>bold</b>` in an
+   HTML quote matches it too. md-redline's exact tier already scores
    context, but its whitespace and formatting tiers pick the occurrence
    nearest the offset hint, and its fallbacks take the first match. We add the context scoring
    of step 3 to both searches.
@@ -1981,7 +1983,7 @@ are relative to md-redline's repository at commit `250bd6a`.
 | Local links | `src/markdown/rewriteLocalUrls.ts` | Adapt to links within a review |
 | Outline | `src/components/TableOfContents.tsx`, `src/lib/heading-slugs.ts` | Copy, restyle the outline to match the page, and make `slugify` follow GitHub's heading-id rules, so a link written for GitHub opens the heading it names |
 | Selection capture | `src/lib/selection-resolver.ts`, `src/lib/visible-text.ts`, `src/hooks/useSelection.ts` | Copy |
-| Finding quotes | `findMatchRange` in `src/components/MarkdownViewer.tsx` | Copy its whitespace search, collect every match in place of the first, and pick by context. The formatting tier reads the quote as markdown with the server's pipeline |
+| Finding quotes | `findMatchRange` in `src/components/MarkdownViewer.tsx` | Copy its whitespace search, collect every match in place of the first, and pick by context. The formatting tier reads the quote through the document's format plugin, as markdown with the server's pipeline or as an HTML fragment |
 | Highlighting | `wrapText` and `createWrapTextIndex` in `src/components/MarkdownViewer.tsx`, `src/lib/mermaid-highlights.ts` | Extract into a thinner viewer, and add the whole-diagram highlight for a label it can't find |
 | Comment UI | `src/components/CommentCard.tsx`, `src/components/ThreadCard.tsx`, `src/components/CommentForm.tsx`, `src/components/CommentsRail.tsx`, `src/lib/margin-layout.ts`, `src/hooks/useMarginLayout.ts` | Adapt to the server's comment API and per-author permissions |
 | Diff | `src/lib/diff.ts` | Copy the line diff, which also carries anchors through unchanged source. Write the view anew, with word-level marking inside changed blocks, fed from checkpoint revisions |
@@ -2036,12 +2038,12 @@ We write these parts from scratch:
   the browser's visible text outside Mermaid diagrams. The browser side runs
   with code highlighting on, so a highlighter that adds text, such as line
   numbers, fails the test.
-- **HTML documents.** From milestone 4, the parity test also covers the
-  HTML files in the corpus repositories and made-up documents under
-  `test-documents/`. Few HTML files have a git history, so the anchoring
-  test covers HTML documents with made-up pairs under
-  `test-documents/pairs/`. A browser test checks that a document's CSS
-  changes nothing outside the card that holds it.
+- **HTML documents.** The parity test also covers the HTML files in the
+  corpus repositories and made-up documents under `test-documents/`. Most
+  HTML files in those repositories are templates, not reports, so the
+  anchoring test also covers HTML documents with made-up pairs under
+  `test-documents/pairs/`. From milestone 4, a browser test checks that a
+  document's CSS changes nothing outside the card that holds it.
 - **The review standard and pictures.** From milestone 4, tests give the
   standard's check one made-up document per rule, and check that the tool
   refuses to upload a file outside the repository or a file that holds no
@@ -2106,8 +2108,8 @@ and milestone 4 needs nothing from it.
      [Pictures](#pictures);
    - comments on whole pictures, described under
      [Comments on pictures](#comments-on-pictures);
-   - the reading of quotes in the format plugin interface, because the
-     quote search reads every quote through the markdown pipeline today.
+   - the reading of quotes in the format plugin interface, so the quote
+     search reads each quote in its document's format.
 5. **Later.** Distribution to other authors follows once we decide how they
    get a server. Other candidates include the `pomerium` provider on a
    shared VM, questions from the agent to reviewers, comments on a region

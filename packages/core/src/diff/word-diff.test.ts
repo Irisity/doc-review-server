@@ -71,3 +71,22 @@ describe('diffWords', () => {
     expect(diffWords(words('a'), words('b'))).toBeNull();
   });
 });
+
+describe('tokenize with breaks', () => {
+  it('splits a word where one block meets the next with no space', () => {
+    expect(tokenize('CostsFuel1', [5]).map((token) => token.text)).toEqual(['Costs', 'Fuel1']);
+  });
+
+  it('splits at several breaks, two of them inside one word', () => {
+    expect(tokenize('AlphaBetaGamma delta', [5, 9, 9, 14, 15]).map((token) => token.text)).toEqual([
+      'Alpha',
+      'Beta',
+      'Gamma',
+      ' ',
+      'delta',
+    ]);
+    expect(tokenize('AlphaBeta GammaDelta', [0, 5, 15]).map((token) => token.start)).toEqual([
+      0, 5, 9, 10, 15,
+    ]);
+  });
+});

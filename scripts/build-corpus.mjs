@@ -3,7 +3,7 @@
 //
 // Usage: node scripts/build-corpus.mjs <output-folder> <repository>...
 //
-// For each markdown file that a repository tracks, the script takes the
+// For each markdown or HTML file that a repository tracks, the script takes the
 // file's last eleven committed versions and writes each pair of consecutive
 // versions that differ. The anchoring tests re-anchor comments from the
 // before version to the after version, and the text-parity test renders
@@ -14,8 +14,8 @@
 // ~/doc-review-corpus, or the folder that DOC_REVIEW_CORPUS names.
 //
 // Layout of the output folder:
-//   <repository>/<file path>/<NN>-<commit>/before.md
-//   <repository>/<file path>/<NN>-<commit>/after.md
+//   <repository>/<file path>/<NN>-<commit>/before.md, or before.html for HTML
+//   <repository>/<file path>/<NN>-<commit>/after.md, or after.html for HTML
 //   <repository>/<file path>/<NN>-<commit>/pair.json
 //   corpus.json
 
@@ -27,7 +27,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 const MAX_PAIRS_PER_FILE = 10;
 /** The largest revision the server accepts. */
 const MAX_BYTES = 2 * 1024 * 1024;
-/** Folders whose markdown belongs to another project. */
+/** Folders whose documents belong to another project. */
 const SKIPPED_FOLDERS = ['deps/', 'node_modules/', 'vendor/'];
 
 const repositoryRoot = resolve(dirname(new URL(import.meta.url).pathname), '..');
@@ -80,12 +80,13 @@ const summary = [];
 for (const repository of repositories.map((r) => resolve(r))) {
   const name = basename(repository);
   const head = git(repository, ['rev-parse', 'HEAD']).toString().trim();
-  const files = git(repository, ['ls-files', '-z', '--', '*.md'])
+  const files = git(repository, ['ls-files', '-z', '--', '*.md', '*.html', '*.htm'])
     .toString()
     .split('\0')
     .filter((file) => file && !SKIPPED_FOLDERS.some((folder) => file.startsWith(folder)));
   let pairs = 0;
   for (const file of files) {
+    const extension = /\.html?$/i.test(file) ? '.html' : '.md';
     const commits = git(repository, [
       'log',
       '--format=%H',
@@ -119,8 +120,8 @@ for (const repository of repositories.map((r) => resolve(r))) {
           `${String(index).padStart(2, '0')}-${commit.slice(0, 8)}`,
         );
         mkdirSync(folder, { recursive: true });
-        writeFileSync(join(folder, 'before.md'), previous);
-        writeFileSync(join(folder, 'after.md'), current);
+        writeFileSync(join(folder, `before${extension}`), previous);
+        writeFileSync(join(folder, `after${extension}`), current);
         writeFileSync(
           join(folder, 'pair.json'),
           JSON.stringify({ repository: name, path: file, commit }, null, 2) + '\n',
@@ -131,7 +132,7 @@ for (const repository of repositories.map((r) => resolve(r))) {
     }
   }
   summary.push({ repository: name, head, files: files.length, pairs });
-  console.log(`${name}: ${pairs} pairs from ${files.length} markdown files`);
+  console.log(`${name}: ${pairs} pairs from ${files.length} markdown and HTML files`);
 }
 mkdirSync(outputFolder, { recursive: true });
 writeFileSync(join(outputFolder, 'corpus.json'), JSON.stringify(summary, null, 2) + '\n');

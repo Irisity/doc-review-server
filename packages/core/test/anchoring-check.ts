@@ -11,6 +11,7 @@ import {
   type RevisionText,
 } from '../src/anchoring/anchor';
 import type { LineRange } from '../src/format';
+import type { FormatPlugin } from '../src/format';
 import { markdownFormat } from '../src/markdown/plugin';
 
 // The anchoring check the design's Testing section describes. It places
@@ -80,12 +81,17 @@ export function addResults(total: CheckResult, more: CheckResult): void {
  */
 const recent = new Map<string, RevisionText>();
 
-function revision(source: string): RevisionText {
-  const cached = recent.get(source);
+function revision(source: string, format: FormatPlugin): RevisionText {
+  const key = `${format.name}:${source}`;
+  const cached = recent.get(key);
   if (cached) return cached;
-  const normalized = markdownFormat.normalize(source);
-  const result = { source: normalized, rendered: markdownFormat.render(normalized).rendered };
-  recent.set(source, result);
+  const normalized = format.normalize(source);
+  const result = {
+    source: normalized,
+    rendered: format.render(normalized).rendered,
+    readQuote: format.readQuote,
+  };
+  recent.set(key, result);
   if (recent.size > 4) recent.delete(recent.keys().next().value!);
   return result;
 }
@@ -193,10 +199,11 @@ export function checkPair(
   beforeSource: string,
   afterSource: string,
   threshold?: number,
+  format: FormatPlugin = markdownFormat,
 ): CheckResult {
   const result = emptyResult();
-  const before = revision(beforeSource);
-  const after = revision(afterSource);
+  const before = revision(beforeSource, format);
+  const after = revision(afterSource, format);
   const hunks = gitHunks(before.source, after.source);
   const { text } = before.rendered;
   for (const range of anchorRanges(before)) {

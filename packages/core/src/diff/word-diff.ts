@@ -17,9 +17,28 @@ export interface WordEdit {
 
 const TOKEN = /\s+|[\p{L}\p{N}\p{M}_]+|./gsu;
 
-/** Split `text` into words, runs of whitespace, and single other characters, such as punctuation. */
-export function tokenize(text: string): Token[] {
-  return Array.from(text.matchAll(TOKEN), (match) => ({ text: match[0], start: match.index }));
+/**
+ * Split `text` into words, runs of whitespace, and single other characters,
+ * such as punctuation. A token never spans an offset in `breaks`, such as
+ * where one block's text meets the next block's with no space between.
+ * `breaks` must be in ascending order, so the scan reads each break once.
+ */
+export function tokenize(text: string, breaks: readonly number[] = []): Token[] {
+  const tokens: Token[] = [];
+  let next = 0;
+  for (const match of text.matchAll(TOKEN)) {
+    let start = match.index;
+    const end = start + match[0].length;
+    while (next < breaks.length && breaks[next] <= start) next++;
+    while (next < breaks.length && breaks[next] < end) {
+      const at = breaks[next++];
+      if (at <= start) continue;
+      tokens.push({ text: text.slice(start, at), start });
+      start = at;
+    }
+    tokens.push({ text: text.slice(start, end), start });
+  }
+  return tokens;
 }
 
 function isSpace(token: Token): boolean {
@@ -54,13 +73,21 @@ export const MAX_WORD_EDITS = 4_000;
  * before the added one. Returns null when the texts differ by more than
  * `MAX_WORD_EDITS` tokens.
  *
- * Whitespace compares equal whatever it holds. A short run of kept words
+ * `oldBreaks` and `newBreaks` are offsets in each text where no token may
+ * span, as `tokenize` describes. Each must be in ascending order. Whitespace
+ * compares equal whatever it holds.
+ * A short run of kept words
  * between two longer changes joins them into one change, so a rewritten
  * sentence reads as one removal and one addition, not as fragments.
  */
-export function diffWords(oldText: string, newText: string): WordEdit[] | null {
-  const oldTokens = tokenize(oldText);
-  const newTokens = tokenize(newText);
+export function diffWords(
+  oldText: string,
+  newText: string,
+  oldBreaks: readonly number[] = [],
+  newBreaks: readonly number[] = [],
+): WordEdit[] | null {
+  const oldTokens = tokenize(oldText, oldBreaks);
+  const newTokens = tokenize(newText, newBreaks);
   const lines = myersLineDiff(oldTokens.map(key), newTokens.map(key), MAX_WORD_EDITS);
   if (!lines) return null;
   const edits: WordEdit[] = [];

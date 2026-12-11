@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { htmlFormat } from '../html/plugin';
 import { renderMarkdownRevision } from '../markdown/plugin';
 import {
   anchorLines,
@@ -362,5 +363,39 @@ describe('anchorLines', () => {
     const anchor = placeSelection(rev, select(rev, 'two1'));
     expect(anchor!.span).toBeNull();
     expect(anchorLines(anchor!, rev)).toEqual({ start: 2, end: 2 });
+  });
+});
+
+describe('anchoring on an HTML revision', () => {
+  function htmlRevision(source: string): RevisionText {
+    return {
+      source,
+      rendered: htmlFormat.render(source).rendered,
+      readQuote: htmlFormat.readQuote,
+    };
+  }
+
+  it('places a selection whose quote only the HTML reading finds', () => {
+    const rev = htmlRevision('<p>Costs <b>12%</b> *net* today.</p>');
+    const anchor = placeSelection(rev, {
+      quote: '<b>12%</b> *net*',
+      prefix: '',
+      suffix: '',
+      offset: 0,
+    });
+    expect(anchor?.status).toBe('placed');
+    expect(textOf(rev, anchor!)).toBe('12% *net*');
+  });
+
+  it('moves an anchor to the text a hint names, read as HTML', () => {
+    const before = htmlRevision('<p>Costs are old.</p>');
+    const anchor = placeSelection(before, select(before, 'Costs are old.'))!;
+    const next = htmlRevision('<p>Costs <b>12%</b> *net* today.</p>');
+    const moved = reanchor({ anchor, revision: before }, next, {
+      approximate: false,
+      hint: { quote: '<b>12%</b> *net*' },
+    });
+    expect(moved.status).toBe('moved');
+    expect(textOf(next, moved)).toBe('12% *net*');
   });
 });

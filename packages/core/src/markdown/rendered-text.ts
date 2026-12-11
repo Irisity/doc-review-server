@@ -7,7 +7,7 @@ import { align, type AlignOptions, type Trace } from './align';
  * `packages/web/src/lib/visible-text.ts` skips the same elements, and the two
  * lists must stay equal.
  */
-const HIDDEN_TEXT_TAGS = new Set([
+export const HIDDEN_TEXT_TAGS: ReadonlySet<string> = new Set([
   'style',
   'script',
   'noscript',

@@ -339,6 +339,13 @@ describe('rewriteLocalUrls plugin', () => {
     expect(out).toContain('data-mdr-fragment="intro"');
   });
 
+  it('rewrites a link to an HTML file as a link to a document of the review', () => {
+    const out = runPlugin('<a href="./report.HTML#costs">x</a><a href="deck.htm">y</a>', FILE);
+    expect(out).toContain('data-mdr-local-md="docs/notes/report.HTML"');
+    expect(out).toContain('data-mdr-fragment="costs"');
+    expect(out).toContain('data-mdr-local-md="docs/notes/deck.htm"');
+  });
+
   it('resolves a .md anchor that starts with a slash from the repository root', () => {
     const out = runPlugin('<a href="/abs/other.md">x</a>', FILE);
     expect(out).toContain('href="#"');

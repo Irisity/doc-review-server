@@ -1009,10 +1009,12 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                             Show revision {comparison.to} without changes
                           </button>
                         </div>
-                      ) : shownRevision && (!comparison || diff) ? (
+                      ) : shownRevision && shownPage && (!comparison || diff) ? (
                         <DocumentView
                           html={html}
                           diff={diff}
+                          format={shownPage.format}
+                          diagramSources={shownPage.diagramSources}
                           source={shownRevision.content}
                           theme={display.theme}
                           scrollTarget={scrollTarget}

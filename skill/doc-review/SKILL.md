@@ -1,9 +1,9 @@
 ---
 name: doc-review
-description: Publish markdown documents to the author's doc-review server for review in a browser, watch the review, and answer each comment sent to the agent as it arrives. Edits and publishes the documents only when the author asks for an update. Use when the author asks for a review of a document, plan, design note or analysis, when you changed a markdown document and show it to the author, or when the author asks to continue, watch, update or close a doc-review review.
+description: Publish markdown and HTML documents to the author's doc-review server for review in a browser, watch the review, and answer each comment sent to the agent as it arrives. Edits and publishes the documents only when the author asks for an update. Use when the author asks for a review of a document, plan, design note or analysis, when you changed a markdown or HTML document and show it to the author, or when the author asks to continue, watch, update or close a doc-review review.
 ---
 
-# Review markdown documents with doc-review
+# Review documents with doc-review
 
 The `doc-review` tool talks to the author's doc-review server and starts it when none runs. Run
 `doc-review <command> --help` for a command's options. If the shell cannot find `doc-review`, tell
@@ -27,7 +27,7 @@ the author has not approved.
 
 ## Show your own changes
 
-When you change a markdown document and show it to the author, publish the file as it was before
+When you change a markdown or HTML document and show it to the author, publish the file as it was before
 your changes first, then publish your changes. Reviewers then read your changes as a diff. A file
 that you created has no earlier version, so publish it once.
 

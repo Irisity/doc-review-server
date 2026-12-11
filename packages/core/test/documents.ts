@@ -33,21 +33,25 @@ export const CORPUS = findCorpus();
 /** Why the corpus tests skip, for their names and the warning at the start of a run. */
 export const NO_CORPUS = `no corpus: DOC_REVIEW_CORPUS is unset and ${DEFAULT_CORPUS} does not exist`;
 
-function markdownFiles(folder: string): string[] {
+/** The file names of documents: markdown, and from milestone 4 HTML. */
+const DOCUMENT_NAME = /\.(?:md|html?)$/i;
+
+function documentFiles(folder: string): string[] {
   return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .filter((entry) => entry.isFile() && DOCUMENT_NAME.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
 }
 
 /**
- * Every markdown document under `folder`, with identical contents read once.
- * The folder's own README.md describes the folder and isn't a test document.
+ * Every markdown and HTML document under `folder`, with identical contents
+ * read once. The folder's own README.md describes the folder and isn't a
+ * test document.
  */
 export function readDocuments(folder: string): TestDocument[] {
   const seen = new Set<string>();
   const documents: TestDocument[] = [];
-  for (const path of markdownFiles(folder)) {
+  for (const path of documentFiles(folder)) {
     const name = relative(folder, path);
     if (name === 'README.md') continue;
     const source = readFileSync(path, 'utf8');
@@ -63,20 +67,32 @@ export function readDocuments(folder: string): TestDocument[] {
 export interface DocumentPair {
   /** The folder holding the pair, relative to the folder it came from. */
   name: string;
+  /** The name of the pair's files without `before` or `after`, such as `.md`, which sets the format. */
+  extension: string;
   before: string;
   after: string;
 }
 
-/** Every folder under `folder` that holds a `before.md` and an `after.md`, in name order. */
+/** The extensions of a pair's files, one per format. */
+const PAIR_EXTENSIONS = ['.md', '.html'];
+
+/**
+ * Every folder under `folder` that holds a `before.md` and an `after.md`, or a
+ * `before.html` and an `after.html`, in name order.
+ */
 export function readPairs(folder: string): DocumentPair[] {
   return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name === 'before.md')
-    .map((entry) => entry.parentPath)
-    .filter((pair) => existsSync(join(pair, 'after.md')))
-    .sort()
-    .map((pair) => ({
+    .filter((entry) => entry.isFile())
+    .flatMap((entry) => {
+      const extension = PAIR_EXTENSIONS.find((e) => entry.name === `before${e}`);
+      if (!extension || !existsSync(join(entry.parentPath, `after${extension}`))) return [];
+      return [{ folder: entry.parentPath, extension }];
+    })
+    .sort((a, b) => (a.folder + a.extension).localeCompare(b.folder + b.extension))
+    .map(({ folder: pair, extension }) => ({
       name: relative(folder, pair),
-      before: readFileSync(join(pair, 'before.md'), 'utf8'),
-      after: readFileSync(join(pair, 'after.md'), 'utf8'),
+      extension,
+      before: readFileSync(join(pair, `before${extension}`), 'utf8'),
+      after: readFileSync(join(pair, `after${extension}`), 'utf8'),
     }));
 }

@@ -30,6 +30,12 @@ export interface DeletedText {
    * break in `text` and are not blocks.
    */
   block: boolean;
+  /**
+   * Whether only whitespace of the older rendered text follows the removed
+   * words in their unit. The text then belongs at the end of that unit, even
+   * when the next unit's text starts at the same offset of the newer text.
+   */
+  atUnitEnd: boolean;
   change: number;
 }
 
@@ -38,6 +44,29 @@ export interface AddedUnit {
   /** The unit's index in the newer revision's units. */
   unit: number;
   change: number;
+}
+
+/**
+ * Where the page puts a run of removed units of an HTML document, as a place
+ * next to an element of the newer revision.
+ */
+export interface RemovedPlacement {
+  /** The index of the newer revision's unit that the run goes beside. */
+  unit: number;
+  /** Whether the run goes before that unit's element or after it. */
+  side: 'before' | 'after';
+  /**
+   * How many of the run's `context` start tags, from the outermost, the unit
+   * shares with the run. The run goes inside the element that the last
+   * shared start tag opened.
+   */
+  shared: number;
+  /**
+   * How many elements above the unit's element the page climbs to reach the
+   * child of that shared element, which the run goes beside. It is the unit's
+   * own `context` length less `shared`.
+   */
+  climb: number;
 }
 
 /** A run of the older revision's units that is gone as a whole. */
@@ -49,6 +78,14 @@ export interface RemovedUnits {
   before: number;
   /** The run's source in the older revision, which renders on its own. */
   source: string;
+  /**
+   * The start tags of the elements that held the run's first unit, from its
+   * `context`, outermost first. The run renders inside them, such as a table
+   * row inside its table. A markdown run has none.
+   */
+  context?: string[];
+  /** Where the page puts the run, for a run with a `context` beside which a newer unit sits. */
+  placement?: RemovedPlacement;
   /** The run's rendered text in the older revision. */
   text: string;
   change: number;
@@ -215,7 +252,7 @@ function diffRegion(
 ): void {
   const oldUnits = oldIndexes.map((i) => older.units[i]);
   const newUnits = newIndexes.map((i) => newer.units[i]);
-  const removeAll = (before: number) => removeRuns(older, oldIndexes, () => before, marks);
+  const removeAll = (before: number) => removeRuns(older, newer, oldIndexes, () => before, marks);
   const addAll = () => newIndexes.forEach((unit) => marks.addedUnits.push({ unit }));
 
   if (oldUnits.length === 0 || newUnits.length === 0) {
@@ -228,7 +265,14 @@ function diffRegion(
   const newBase = newUnits[0].start;
   const oldText = older.rendered.text.slice(oldBase, oldUnits.at(-1)!.end);
   const newText = newer.rendered.text.slice(newBase, newUnits.at(-1)!.end);
-  const edits = diffWords(oldText, newText);
+  // An HTML document's blocks may meet with no space between their texts, so
+  // a word never spans the start of a unit.
+  const edits = diffWords(
+    oldText,
+    newText,
+    oldUnits.map((unit) => unit.start - oldBase),
+    newUnits.map((unit) => unit.start - newBase),
+  );
   if (!edits) {
     removeAll(newIndexes[0]);
     addAll();
@@ -236,8 +280,23 @@ function diffRegion(
   }
 
   // Which unit of the region holds a token, by position in the region's list, or -1 in a gap.
-  const holder = (units: readonly DiffUnit[], base: number) => (token: Token) =>
-    units.findIndex((u) => token.start + base >= u.start && token.start + base < u.end);
+  // The units are in order and never overlap, so a binary search finds the holder.
+  const holder = (units: readonly DiffUnit[], base: number) => (token: Token) => {
+    const offset = token.start + base;
+    let low = 0;
+    let high = units.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (units[middle].start <= offset) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return found >= 0 && offset < units[found].end ? found : -1;
+  };
   const oldHolder = holder(oldUnits, oldBase);
   const newHolder = holder(newUnits, newBase);
 
@@ -348,13 +407,41 @@ function diffRegion(
   }
 
   // Whole blocks: each newer unit outside a group of words or lines is new, and
-  // each such older unit is gone, placed where its text would have been.
-  newIndexes.forEach((unit, n) => {
-    if (newMode(n) === 'whole') marks.addedUnits.push({ unit });
+  // each such older unit is gone, placed where its text would have been. A
+  // whole unit that sits in the region only because a line it shares with a
+  // changed unit changed, and that reads the same in both revisions, is
+  // neither new nor gone. Pairing goes in order, so a pair never crosses another.
+  const sourceKey = (input: DiffInput, unit: DiffUnit) =>
+    `${unit.kind}\0${input.source.slice(unit.span.start, unit.span.end)}`;
+  const pairedOld = new Set<number>();
+  const pairedNew = new Set<number>();
+  const newKeys = new Map<number, string>();
+  let lastPaired = -1;
+  oldUnits.forEach((unit, o) => {
+    if (oldMode(o) !== 'whole') return;
+    const key = sourceKey(older, unit);
+    for (let n = lastPaired + 1; n < newUnits.length; n++) {
+      if (newMode(n) !== 'whole') continue;
+      if (newUnits[n].kind !== unit.kind) continue;
+      let newKey = newKeys.get(n);
+      if (newKey === undefined) {
+        newKey = sourceKey(newer, newUnits[n]);
+        newKeys.set(n, newKey);
+      }
+      if (newKey !== key) continue;
+      pairedOld.add(o);
+      pairedNew.add(n);
+      lastPaired = n;
+      break;
+    }
   });
-  const goneOld = oldIndexes.filter((_, o) => oldMode(o) === 'whole');
+  newIndexes.forEach((unit, n) => {
+    if (newMode(n) === 'whole' && !pairedNew.has(n)) marks.addedUnits.push({ unit });
+  });
+  const goneOld = oldIndexes.filter((_, o) => oldMode(o) === 'whole' && !pairedOld.has(o));
   removeRuns(
     older,
+    newer,
     goneOld,
     (index) => {
       const at = newPositionOfOld[oldIndexes.indexOf(index)];
@@ -426,7 +513,7 @@ function removedWords(
     const space = /\s*$/.exec(newer.text.slice(0, at))![0];
     if (space.includes('\n')) at = clamp(at - space.length, newer.units);
   }
-  return { at, text: oldText.slice(start, end), block };
+  return { at, text: oldText.slice(start, end), block, atUnitEnd: after.trim() === '' };
 }
 
 /**
@@ -462,7 +549,12 @@ function diffLines(
   for (const line of computeDiff(oldText, newText)) {
     if (line.type === 'removed') {
       if (line.text.trim() !== '') {
-        marks.deleted.push({ at: lineStart(next), text: `${line.text}\n`, block: false });
+        marks.deleted.push({
+          at: lineStart(next),
+          text: `${line.text}\n`,
+          block: false,
+          atUnitEnd: false,
+        });
       }
       continue;
     }
@@ -475,11 +567,60 @@ function diffLines(
 }
 
 /**
+ * How many leading start tags of `context` and `other` agree. The first two
+ * tags, which are the elements that stand for `html` and `body`, always count
+ * as shared, because every unit sits inside them, even when their attributes
+ * differ. The deeper tags count while they agree.
+ */
+function sharedStartTags(context: readonly string[], other: readonly string[]): number {
+  const limit = Math.min(context.length, other.length);
+  let shared = Math.min(2, limit);
+  while (shared < limit && context[shared] === other[shared]) shared++;
+  return shared;
+}
+
+/**
+ * Where the page puts a run of removed units that held `context`, which goes
+ * before the newer unit at index `before`. The run goes beside the newer
+ * unit at `before`, or beside the one just ahead of it, whichever shares more
+ * of its start tags. When both share the same number, the run goes after the
+ * unit just ahead of it if `followsSibling` is true, and before the unit at
+ * `before` otherwise. The caller sets `followsSibling` when the run sat right
+ * after a unit of the same element in the older revision. Returns undefined
+ * when the newer revision has no unit.
+ */
+function placeRun(
+  newer: DiffInput,
+  context: readonly string[],
+  before: number,
+  followsSibling: boolean,
+): RemovedPlacement | undefined {
+  const candidates: { unit: number; side: 'before' | 'after' }[] = [];
+  if (before < newer.units.length) candidates.push({ unit: before, side: 'before' });
+  if (before >= 1 && before - 1 < newer.units.length) {
+    candidates.push({ unit: before - 1, side: 'after' });
+  }
+  let best: RemovedPlacement | undefined;
+  for (const candidate of candidates) {
+    const other = newer.units[candidate.unit].context ?? [];
+    const shared = sharedStartTags(context, other);
+    const winsTie = followsSibling && candidate.side === 'after';
+    if (!best || shared > best.shared || (shared === best.shared && winsTie)) {
+      best = { ...candidate, shared, climb: other.length - shared };
+    }
+  }
+  return best;
+}
+
+/**
  * Add the given older units as removed runs. Consecutive units that go
- * before the same newer unit form one run.
+ * before the same newer unit form one run, as long as they sit in the same
+ * element. For a format that gives units a `context`, each run is placed
+ * beside a unit of `newer`.
  */
 function removeRuns(
   older: DiffInput,
+  newer: DiffInput,
   indexes: readonly number[],
   beforeOf: (index: number) => number,
   marks: Marks,
@@ -489,16 +630,27 @@ function removeRuns(
     if (!run) return;
     const first = older.units[run.first];
     const last = older.units[run.last];
+    const followsSibling = run.first > 0 && older.units[run.first - 1].parent === first.parent;
     marks.removedUnits.push({
       before: run.before,
       source: older.source.slice(first.span.start, last.span.end),
+      context: first.context,
+      placement: first.context
+        ? placeRun(newer, first.context, run.before, followsSibling)
+        : undefined,
       text: older.rendered.text.slice(first.start, last.end),
     });
     run = null;
   };
   for (const index of indexes) {
     const before = beforeOf(index);
-    if (run && run.last === index - 1 && run.before === before) {
+    if (
+      run &&
+      run.last === index - 1 &&
+      run.before === before &&
+      (older.units[index].context === undefined ||
+        older.units[index].parent === older.units[run.first].parent)
+    ) {
       run.last = index;
       continue;
     }

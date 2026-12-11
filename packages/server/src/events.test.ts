@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { markdownFormat, type Selection } from '@doc-review/core';
+import { formatFor, markdownFormat, type Selection } from '@doc-review/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Anchoring } from './anchors';
 import { commentEventPayload, Comments, type Actor, type CommentRecord } from './comments';
@@ -31,7 +31,7 @@ let documentId: string;
 
 beforeEach(() => {
   store = new Store(':memory:');
-  anchoring = new Anchoring(store, markdownFormat);
+  anchoring = new Anchoring(store, formatFor);
   clock = Date.parse('2026-12-04T10:00:00Z');
   ids = 0;
   comments = new Comments({ store, anchoring, now, newId: () => `c_${++ids}` });
@@ -52,7 +52,7 @@ function publishPlan(content: string) {
   return publish(
     {
       store,
-      format: markdownFormat,
+      formatFor,
       now,
       newId: (prefix) => `${prefix}_${++ids}`,
       sha256: (text) => createHash('sha256').update(text).digest('hex'),

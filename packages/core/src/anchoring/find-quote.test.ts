@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { htmlFormat } from '../html/plugin';
 import { findQuote } from './find-quote';
 
 const TEXT = 'The probe runs often. Later, the probe runs rarely. The end.';
@@ -42,6 +43,16 @@ describe('findQuote', () => {
     const match = findQuote(TEXT, 'the **probe** runs rarely');
     expect(match?.tier).toBe('formatting');
     expect(TEXT.slice(match!.start, match!.end)).toBe('the probe runs rarely');
+  });
+
+  it("reads a quote in the document's format when the caller gives the reading", () => {
+    const { text } = htmlFormat.render('<p><b>a</b> *b*</p>').rendered;
+    const quote = '<b>a</b> *b*';
+    const match = findQuote(text, quote, { readQuote: htmlFormat.readQuote });
+    expect(match?.tier).toBe('formatting');
+    expect(text.slice(match!.start, match!.end)).toBe('a *b*');
+    // Read as markdown, the quote is `a b`, which the text does not hold.
+    expect(findQuote(text, quote)).toBeNull();
   });
 
   it('chooses by context in the whitespace tier too', () => {

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the parcel tracker works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#123,#def)}
+:root[data-theme=dark]{color-scheme:dark}
+body{font-family:Inter,sans-serif;color:var(--ink)}
+.stack td::before{content:attr(data-l)}
+@media(max-width:600px){.stack thead{display:none}}
+</style>
+</head>
+<body>
+<nav class="nav"><a href="#route">Route</a><a href="#states">States</a><a href="#costs">Costs</a></nav>
+<header class="hero" id="route">
+  <h1>How the parcel tracker works</h1>
+  <p>The tracker follows each parcel from the depot to the door, and it tells the
+     customer when the van is <b>near</b> &amp; when it has <em>arrived</em>.</p>
+  <figure>
+    <svg id="route-map" viewBox="0 0 400 120" role="img" aria-label="A parcel moves from the depot to the door">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M0,0 L10,5 L0,10 z"></path>
+        </marker>
+      </defs>
+      <title>Parcel route</title>
+      <rect x="10" y="40" width="80" height="40" fill="url(#shade)"></rect>
+      <text x="50" y="65" text-anchor="middle">Depot</text>
+      <line x1="90" y1="60" x2="300" y2="60" stroke="black" marker-end="url(#arrow)"></line>
+      <text x="350" y="65" text-anchor="middle">Door</text>
+      <linearGradient id="shade"><stop offset="0" stop-color="#eee"></stop></linearGradient>
+    </svg>
+    <figcaption>The route of one parcel, drawn as an inline SVG.</figcaption>
+  </figure>
+</header>
+<section class="band" id="states">
+  <h2>Each parcel passes four states</h2>
+  <ol>
+    <li>Sorted at the depot</li>
+    <li>Loaded on a van
+      <ul><li>The driver scans it</li></ul>
+    </li>
+    <li>Near the door</li>
+    <li>Delivered</li>
+  </ol>
+  <pre class="mermaid">flowchart LR
+  Sorted --> Loaded --> Near --> Delivered</pre>
+  <details>
+    <summary>Why four states?</summary>
+    <p>Customers asked for no more than four steps, &lt;and&gt; the depot agreed.</p>
+  </details>
+</section>
+<section class="band alt" id="costs">
+  <h2>What each delivery costs</h2>
+  <table class="stack">
+    <thead><tr><th>Item</th><th>Cost</th></tr></thead>
+    <tbody>
+      <tr><td data-l="Item">Fuel</td><td data-l="Cost">&euro;1.20</td></tr>
+      <tr><td data-l="Item">Driver</td><td data-l="Cost">&#8364;3.40</td></tr>
+    </tbody>
+  </table>
+  <pre><code>cost = fuel + driver
+total = cost * parcels</code></pre>
+  <pre>
+
+Two newlines follow this pre tag,
+and the parser keeps one.</pre>
+  <div class="note">A note with text of its own<p>and a paragraph inside it.</p></div>
+  <p data-comment-ids="c_fake" data-src-start="0">A paragraph that tries to fake a highlight.</p>
+  <p>Back to the <a href="#route">route</a>, or read the <a href="design.md#costs">design</a>.</p>
+</section>
+<script>document.body.dataset.ready = 'yes'</script>
+</body>
+</html>

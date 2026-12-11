@@ -28,6 +28,8 @@ export interface AnchorStore {
   revisionContent(documentId: string, number: number): string | undefined;
   /** The SHA-256 of a document's revision, or undefined when it has no such revision. */
   revisionHash(documentId: string, number: number): string | undefined;
+  /** The document's path from its repository's root, or undefined when it doesn't exist. */
+  documentPath(documentId: string): string | undefined;
   /** The number of the document's latest revision, or undefined when it has none. */
   latestRevisionNumber(documentId: string): number | undefined;
   insertAnchor(documentId: string, record: AnchorRecord): void;
@@ -48,12 +50,13 @@ const CACHE_SIZE = 16;
  */
 export class Anchoring {
   private readonly store: AnchorStore;
-  private readonly format: FormatPlugin;
+  private readonly formatFor: (path: string) => FormatPlugin;
   private readonly cache = new Map<string, { sha256: string; text: RevisionText }>();
 
-  constructor(store: AnchorStore, format: FormatPlugin) {
+  /** `formatFor` gives the format of the document at a path. */
+  constructor(store: AnchorStore, formatFor: (path: string) => FormatPlugin) {
     this.store = store;
-    this.format = format;
+    this.formatFor = formatFor;
   }
 
   /**
@@ -73,7 +76,10 @@ export class Anchoring {
     }
     const source = this.store.revisionContent(documentId, number);
     if (source === undefined) throw new Error(`Document ${documentId} has no revision ${number}.`);
-    const text = { source, rendered: this.format.render(source).rendered };
+    const path = this.store.documentPath(documentId);
+    if (path === undefined) throw new Error(`Document ${documentId} does not exist.`);
+    const format = this.formatFor(path);
+    const text = { source, rendered: format.render(source).rendered, readQuote: format.readQuote };
     if (this.cache.size >= CACHE_SIZE) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(key, { sha256, text });
     return text;
