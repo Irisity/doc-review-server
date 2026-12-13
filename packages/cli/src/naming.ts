@@ -9,6 +9,15 @@ export interface DocumentName {
   path: string;
 }
 
+/** A document's name, and whether its file sits in a git repository. */
+export interface NamedDocument extends DocumentName {
+  /**
+   * Whether the file sits in a git repository. Outside one, the document's
+   * folder stands for the repository, and `path` is the file name.
+   */
+  inRepository: boolean;
+}
+
 /**
  * Name the file at `absolutePath`, as the design's agent workflow describes.
  *
@@ -21,15 +30,17 @@ export interface DocumentName {
  * `absolutePath` must name an existing file, and symbolic links in it must
  * already be resolved.
  */
-export function nameDocument(absolutePath: string): DocumentName {
+export function nameDocument(absolutePath: string): NamedDocument {
   const folder = dirname(absolutePath);
   const top = git(folder, ['rev-parse', '--show-toplevel']);
-  if (top === null) return { repository: basename(folder), path: basename(absolutePath) };
+  if (top === null) {
+    return { repository: basename(folder), path: basename(absolutePath), inRepository: false };
+  }
   const root = realpathSync(top);
   const path = relative(root, absolutePath).split(sep).join('/');
   const remote = git(root, ['remote', 'get-url', 'origin']);
   const repository = (remote !== null && repositoryFromRemote(remote)) || basename(root);
-  return { repository, path };
+  return { repository, path, inRepository: true };
 }
 
 /**

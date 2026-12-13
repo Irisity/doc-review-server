@@ -35,6 +35,11 @@ export interface NewRevision {
   publisher: string;
   publishedAt: string;
   note?: string;
+  /**
+   * The image that each image path of the revision names, by path as the
+   * document writes it. Without it, the revision names no image.
+   */
+  images?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -64,6 +69,10 @@ export interface PublishStore {
   /** The number and hash of the document's latest revision, or undefined when it has none. */
   latestRevision(documentId: string): { number: number; sha256: string } | undefined;
   addRevision(revision: NewRevision): void;
+  /** The image that each path of a revision names, by path. */
+  revisionImages(documentId: string, number: number): ReadonlyMap<string, string>;
+  /** Whether the store holds the image named `sha256`. */
+  hasImage(sha256: string): boolean;
   /** Append an event to the review's log, and return its sequence number. */
   appendEvent(reviewId: string, type: string, payload: object, at: string): number;
   getComment(id: string): CommentRecord | undefined;
@@ -87,6 +96,12 @@ export interface PublishAnchoring {
 
 export interface PublishFile extends DocumentName {
   content: string;
+  /**
+   * The `sha256` of the uploaded image that each image path names, by path as
+   * the document writes it. Each must name an image the store holds. Without
+   * it, the file names no image.
+   */
+  images?: ReadonlyMap<string, string>;
 }
 
 export interface PublishRequest {
@@ -123,21 +138,24 @@ export interface PublishResult {
 
 /** Why a publish was refused. The HTTP layer turns each kind into a status. */
 export class PublishError extends Error {
-  readonly kind: 'review-not-found' | 'revision-too-large' | 'unknown-comment';
-  /** For `revision-too-large`, the index of the file in the request. */
+  readonly kind: 'review-not-found' | 'revision-too-large' | 'unknown-comment' | 'unknown-image';
+  /** For `revision-too-large` and `unknown-image`, the index of the file in the request. */
   readonly fileIndex?: number;
   /** For `unknown-comment`, the hint's comment id. */
   readonly commentId?: string;
+  /** For `unknown-image`, the image path whose `sha256` names no stored image. */
+  readonly imagePath?: string;
 
   constructor(
     kind: PublishError['kind'],
     message: string,
-    at?: { fileIndex?: number; commentId?: string },
+    at?: { fileIndex?: number; commentId?: string; imagePath?: string },
   ) {
     super(message);
     this.kind = kind;
     this.fileIndex = at?.fileIndex;
     this.commentId = at?.commentId;
+    this.imagePath = at?.imagePath;
   }
 }
 
@@ -152,6 +170,7 @@ export interface PublishDependencies {
 }
 
 const encoder = new TextEncoder();
+const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
 /**
  * Publish files as new revisions, as the design's agent workflow describes.
@@ -163,8 +182,9 @@ const encoder = new TextEncoder();
  *   publishing create a review.
  * - A new review takes `title`, or else the first file's name. An existing
  *   review that gets a `title` takes it as its new title.
- * - A file whose converted content matches its document's latest revision
- *   gets no new revision.
+ * - A file whose converted content and images match its document's latest
+ *   revision get no new revision.
+ * - Every image a file names must be one the store holds.
  * - Publishing to a closed review reopens it, even when every file is
  *   unchanged.
  * - Each new revision gets an anchor for every open root comment on its
@@ -188,11 +208,22 @@ export function publish(
         { fileIndex: index },
       );
     }
-    return { ...file, content, sha256: deps.sha256(content) };
+    return { ...file, content, sha256: deps.sha256(content), images: file.images ?? NO_IMAGES };
   });
 
   return store.transaction(() => {
     const at = deps.now().toISOString();
+    files.forEach((file, index) => {
+      for (const [path, sha256] of file.images) {
+        if (!store.hasImage(sha256)) {
+          throw new PublishError(
+            'unknown-image',
+            `The image ${path} in ${file.path} names no uploaded image.`,
+            { fileIndex: index, imagePath: path },
+          );
+        }
+      }
+    });
     store.saveUser(user);
 
     let review: ReviewRecord | undefined;
@@ -252,7 +283,11 @@ export function publish(
         store.createDocument(document);
       }
       const latest = store.latestRevision(document.id);
-      if (latest && latest.sha256 === file.sha256) {
+      if (
+        latest &&
+        latest.sha256 === file.sha256 &&
+        sameImages(store.revisionImages(document.id, latest.number), file.images)
+      ) {
         published.push({
           ...name,
           documentId: document.id,
@@ -270,6 +305,7 @@ export function publish(
         publisher: user.id,
         publishedAt: at,
         note: request.note,
+        images: file.images,
       });
       deps.anchoring.anchorAll(store.openRootComments(document.id), document.id, number, hints);
       store.appendEvent(
@@ -289,6 +325,12 @@ export function publish(
 
     return { review, created, reopened, files: published };
   });
+}
+
+function sameImages(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [path, sha256] of a) if (b.get(path) !== sha256) return false;
+  return true;
 }
 
 function baseName(path: string): string {

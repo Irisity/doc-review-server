@@ -202,7 +202,11 @@ author has not reviewed these yet.
    - `RenderedText` gains `pictures`, the document's pictures in source order, with each one's
      kind, identity, span and position in the rendered text.
    - `RenderContext` gains `imageUrl(path)`, which turns an image path as the document writes it
-     into the address the page loads it from. Rendering without it leaves image paths as written.
+     into the address the page loads it from. A path that it gives no address keeps its `src`, and
+     rendering without it leaves every image path as written.
+   - `RenderedRevision` gains `images`, the image paths that name local files, as the document
+     writes them. The tool uploads the files they name. Each plugin lists them from its tree after
+     sanitizing, so the list holds only the images a reader sees.
 3. **The HTML plugin writes Mermaid diagrams in markdown's shape.** It turns
    `<pre class="mermaid">code</pre>` into a `pre` holding `code.language-mermaid`. Core's diagram
    detection and the page's diagram code then work unchanged. The page takes each diagram's code
@@ -238,7 +242,9 @@ author has not reviewed these yet.
    pipeline and `css-tree` into the tool's bundle. On 2026-12-11, a minified build of core's parsers
    measured 0.42 MB, and `css-tree`'s own bundle adds 0.2 MB, against 42 KB for the tool today. The
    tool then uses about two thirds of the one megabyte that the design's
-   [Distribution](../design.md#distribution) section asks it to stay well under.
+   [Distribution](../design.md#distribution) section asks it to stay well under. Those sizes
+   assume a minified bundle, so the tool's bundle is minified. On 2026-12-11, after phase 3, it
+   measured 478 KB minified and 963 KB unminified.
 7. **The tool uploads every image a publish names, once per publish.** It sends one
    `POST /api/v1/images` per image before the publish, and the server keeps an image it already
    holds. The tool runs next to the server, so sending an unchanged image again costs only local
@@ -339,8 +345,9 @@ The HTML plugin renders a revision in these steps:
    a class each, so the scoped CSS can match them. Drop the rest of `head`.
 4. Turn each `pre.mermaid` into a `pre` holding `code.language-mermaid`, as decision 3 says.
 5. Run `rewriteLocalUrls`, which marks links to documents of the review. Phase 1 widens its check
-   at `rewriteLocalUrls.ts:276` from `.md` to `.md`, `.html` and `.htm`. Its image rewrite arrives
-   in phase 3.
+   at `rewriteLocalUrls.ts:276` from `.md` to `.md`, `.html` and `.htm`. It leaves images as
+   written, and a step after sanitizing gives them their addresses, as
+   [Images](#images-phase-3) describes.
 6. Sanitize with the HTML schema. It starts from the markdown schema and adds `class` and `style` on
    every element and the SVG elements and attributes. It also allows every `data-*` attribute except
    the reserved ones described below. It drops every element and attribute that the standard
@@ -417,9 +424,9 @@ enters the rendered text.
 
 The tool and the server handle images in these steps:
 
-1. The tool renders each document with its plugin and reads the image paths from the tree. In
-   markdown those are the `img` elements that the pipeline writes. The paths it keeps are those
-   that name a local file, resolved against the document's folder.
+1. The tool renders each document with its plugin and reads the image paths from `images`. Each
+   plugin lists the `src` of every `img` element in its sanitized tree that names a local file. The
+   tool resolves each one against the document's folder.
 2. For each path, the tool resolves the file with `realpathSync` and refuses it unless it sits
    inside the repository root, or the document's folder outside a repository. Resolving first stops
    a symbolic link from leading outside.
@@ -430,9 +437,12 @@ The tool and the server handle images in these steps:
 4. The tool sends `POST /api/v1/images` with `{"type", "content"}`, the content in base64. The
    server decodes it, checks the size and the type the same way, and answers with the `sha256`.
 5. The publish body carries `images`, a map from each path to its `sha256`, on each file.
-6. The server stores the map in `revision_images`, and it returns it with the revision.
+6. The server stores the map in `revision_images`, and it returns it with the revision. It skips a
+   file only when the file's text and its `images` map both match the latest revision, so a
+   changed image alone makes a new revision. The design's publish rule says the same.
 7. The page passes `imageUrl` to the plugin, which writes each mapped path's address into the
-   image's `src`.
+   image's `src`. It does so after sanitizing, so the sanitizer never sees the address. A removed
+   block in a diff takes its addresses from the older revision's map.
 
 A markdown document with an image the tool refuses still publishes. The tool prints a warning for
 each such image and leaves it out of the map. An HTML document with such an image breaks rule 7 of

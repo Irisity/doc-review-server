@@ -3,8 +3,7 @@
 doc-review-server lets an author review their own markdown and HTML documents in a browser, while
 their Claude Code or Codex agent publishes each revision and answers the comments. A file whose name
 ends in `.html` or `.htm` renders as HTML, and any other file renders as markdown.
-[The design](docs/design.md) describes how it works. The plan for the milestone in progress is
-under `docs/plans/`.
+[The design](docs/design.md) describes how it works. Each milestone's plan is under `docs/plans/`.
 
 It has two programs:
 
@@ -110,8 +109,21 @@ again.
 | `--help` | Prints the options of `publish`. |
 
 Without `--review`, `publish` continues the newest review that holds any of the files. Publishing
-to a closed review reopens it, with or without `--review`. It skips each file whose content has not
-changed since its document's latest revision, ignoring differences in line endings.
+to a closed review reopens it, with or without `--review`. It skips each file whose content and
+images have not changed since its document's latest revision, ignoring differences in line endings.
+
+`publish` also uploads the local images that each file names, in a markdown image or an HTML `img`
+element. It resolves each image's path against the file's folder, as a link resolves. It uploads an
+image only when these hold:
+
+- The image file sits inside the document's repository, or inside the document's folder when the
+  document is outside any git repository. A symbolic link counts where it leads.
+- The file holds a PNG, JPEG, GIF, WebP or SVG image, judged by its content.
+- The file holds at most 10 MB.
+
+For any other image, `publish` prints a warning on standard error and still publishes the document,
+and the page cannot load that image. The server keeps each image once in its database, and
+serves it only to readers of a review whose revision names it.
 
 Each new revision carries every open comment on its document to the text it was made on. When the
 agent rewrote a comment's text, a hint file tells the server where the text went. The file holds
@@ -182,8 +194,8 @@ stopped server again, so tell the agent to stop watching first.
 The server keeps its state in the data directory, which only your operating system account can
 read. It holds these files:
 
-- `doc-review.db` is the SQLite database with every review. To remove every review, stop the
-  server and delete it.
+- `doc-review.db` is the SQLite database with every review and the images its documents name. To
+  remove every review, stop the server and delete it.
 - `agent-token` is the token that `doc-review` sends, so the server can tell the agent's requests
   from a browser's.
 - `cookie-key` is the key that will sign reviewer cookies once colleagues can join a review.

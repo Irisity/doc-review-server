@@ -101,7 +101,15 @@ const CONTENT: Record<string, string> = {
     '',
     'See [the build script](../scripts/build.sh).',
   ].join('\n'),
-  'readme:1': ['# Read me', '', '## Usage', '', 'Run it.'].join('\n'),
+  'readme:1': [
+    '# Read me',
+    '',
+    '## Usage',
+    '',
+    'Run it.',
+    '',
+    '![The logo](logo.png) ![Not uploaded](missing.png)',
+  ].join('\n'),
   'guide:1': [
     '# Writing',
     '',
@@ -118,7 +126,12 @@ const CONTENT: Record<string, string> = {
   ].join('\n'),
 };
 
-/** A server that knows REVIEW and CONTENT, and records every request. */
+/** The image that each image path of a revision names, by `<document id>:<number>`. */
+const IMAGES: Record<string, Record<string, string>> = {
+  'readme:1': { 'logo.png': 'a'.repeat(64) },
+};
+
+/** A server that knows REVIEW, CONTENT and IMAGES, and records every request. */
 function fakeServer() {
   const requests: string[] = [];
   const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
@@ -135,7 +148,8 @@ function fakeServer() {
     }
     const document = REVIEW.documents.find((d) => d.id === match![1])!;
     const summary = document.revisions.find((r) => r.number === Number(match![2]))!;
-    return Response.json({ ...summary, content, sha256: 'x' } satisfies Revision & {
+    const images = IMAGES[`${match![1]}:${match![2]}`] ?? {};
+    return Response.json({ ...summary, content, images, sha256: 'x' } satisfies Revision & {
       sha256: string;
     });
   });
@@ -184,6 +198,31 @@ describe('the review page', () => {
     // The page names the document and revision it shows, without a new history entry.
     await waitFor(() => expect(window.location.search).toBe('?document=plan&revision=2'));
     expect(window.history.length).toBe(historyLength);
+  });
+
+  it('loads each uploaded image from its address under the review, and leaves the others as written', async () => {
+    openPage('/r/r1?document=readme&revision=1');
+
+    const logo = await screen.findByRole('img', { name: 'The logo' });
+    expect(logo.getAttribute('src')).toBe(`/api/v1/reviews/r1/images/${'a'.repeat(64)}`);
+    expect(screen.getByRole('img', { name: 'Not uploaded' }).getAttribute('src')).toBe(
+      'missing.png',
+    );
+  });
+
+  it('renders a local image as written when an older server sends no images', async () => {
+    window.history.replaceState(null, '', '/r/r1?document=readme&revision=1');
+    const server = fakeServer();
+    const olderServer = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await server.fetchFn(input, init);
+      const body = (await response.json()) as Record<string, unknown>;
+      delete body.images;
+      return Response.json(body, { status: response.status });
+    }) as typeof fetch;
+    render(<App fetchFn={olderServer} />);
+
+    const logo = await screen.findByRole('img', { name: 'The logo' });
+    expect(logo.getAttribute('src')).toBe('logo.png');
   });
 
   it('loads an older revision that the reader picks', async () => {

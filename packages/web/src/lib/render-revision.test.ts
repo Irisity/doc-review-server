@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { lineStartOffset, pageHtml, renderRevision, renderRevisionHtml } from './render-revision';
+import {
+  lineStartOffset,
+  pageDiff,
+  pageHtml,
+  renderRevision,
+  renderRevisionHtml,
+} from './render-revision';
 
 describe('renderRevisionHtml', () => {
   it('resolves links against the document path and keeps highlighting through the sanitizer', () => {
@@ -32,6 +38,56 @@ describe('renderRevision', () => {
   it('counts a markdown diagram inside a blockquote, as the server does', () => {
     const page = renderRevision('> ```mermaid\n> graph LR\n> ```\n', 'docs/plan.md');
     expect(page.diagramSources).toEqual(['graph LR']);
+  });
+});
+
+describe('pageDiff', () => {
+  it("shows a removed block's images as the older revision named them", () => {
+    const older = renderRevision('Kept.\n\n![old](chart.png)\n', 'plan.md', (src) =>
+      src === 'chart.png' ? '/images/older' : undefined,
+    );
+    const newer = renderRevision('Kept.\n', 'plan.md', () => '/images/newer');
+
+    const diff = pageDiff(older, newer, 'plan.md');
+
+    expect(diff.removedHtml.join('')).toContain('src="/images/older"');
+  });
+
+  it("resolves a removed block's reference-style image with the older revision's definition", () => {
+    const older = renderRevision(
+      'Kept.\n\n![Chart][chart]\n\n[chart]: chart.png\n',
+      'plan.md',
+      (src) => (src === 'chart.png' ? '/images/older' : undefined),
+    );
+    const newer = renderRevision('Kept.\n', 'plan.md', () => '/images/newer');
+
+    const diff = pageDiff(older, newer, 'plan.md');
+
+    expect(diff.removedHtml.join('')).toContain('src="/images/older"');
+  });
+
+  it('shows every block of a removed markdown run', () => {
+    const older = renderRevision('Kept.\n\nGone one.\n\nGone two.\n', 'plan.md');
+    const newer = renderRevision('Kept.\n', 'plan.md');
+
+    const diff = pageDiff(older, newer, 'plan.md');
+
+    expect(diff.removedHtml.join('')).toContain('Gone one.');
+    expect(diff.removedHtml.join('')).toContain('Gone two.');
+  });
+
+  it("shows a removed HTML block's images as the older revision named them", () => {
+    const older = renderRevision(
+      '<p>Kept.</p><p><img src="chart.png" alt="old"></p>',
+      'report.html',
+      (src) => (src === 'chart.png' ? '/images/older' : undefined),
+    );
+    const newer = renderRevision('<p>Kept.</p>', 'report.html', () => '/images/newer');
+
+    const diff = pageDiff(older, newer, 'report.html');
+
+    expect(diff.diff.removedUnits.some((removed) => removed.context !== undefined)).toBe(true);
+    expect(diff.removedHtml.join('')).toContain('src="/images/older"');
   });
 });
 

@@ -216,4 +216,66 @@ describe('publish', () => {
 
     expect(() => run({ files: [file('docs/large.md', large)] })).toThrow(PublishError);
   });
+
+  describe('images', () => {
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+
+    beforeEach(() => {
+      for (const sha256 of [shaA, shaB]) {
+        store.saveImage({ sha256, mediaType: 'image/png', content: new Uint8Array([1]) });
+      }
+    });
+
+    function withImages(path: string, content: string, images: [string, string][]): PublishFile {
+      return { ...file(path, content), images: new Map(images) };
+    }
+
+    it('records the image that each path of the new revision names', () => {
+      const result = run({
+        files: [withImages('docs/plan.md', '![a](a.png)\n', [['a.png', shaA]])],
+      });
+
+      expect(store.getRevision(result.files[0].documentId, 1)?.images).toEqual({ 'a.png': shaA });
+    });
+
+    it('adds a revision when only an image changed, so the page shows the new image', () => {
+      run({ files: [withImages('docs/plan.md', '![a](a.png)\n', [['a.png', shaA]])] });
+
+      const result = run({
+        files: [withImages('docs/plan.md', '![a](a.png)\n', [['a.png', shaB]])],
+      });
+
+      expect(result.files.map((f) => [f.revision, f.skipped])).toEqual([[2, false]]);
+      expect(store.getRevision(result.files[0].documentId, 2)?.images).toEqual({ 'a.png': shaB });
+    });
+
+    it('skips a file whose text and images both match its latest revision', () => {
+      run({ files: [withImages('docs/plan.md', '![a](a.png)\n', [['a.png', shaA]])] });
+
+      const result = run({
+        files: [withImages('docs/plan.md', '![a](a.png)\n', [['a.png', shaA]])],
+      });
+
+      expect(result.files.map((f) => [f.revision, f.skipped])).toEqual([[1, true]]);
+    });
+
+    it('refuses an image that names no uploaded image, and stores nothing', () => {
+      const unknown = 'c'.repeat(64);
+      let error: unknown;
+      try {
+        run({
+          files: [
+            file('docs/ok.md', 'ok\n'),
+            withImages('docs/plan.md', '![a](a.png)\n', [['a.png', unknown]]),
+          ],
+        });
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toMatchObject({ kind: 'unknown-image', fileIndex: 1, imagePath: 'a.png' });
+      expect(store.findNewestReview(author.id, [file('docs/ok.md', '')])).toBeUndefined();
+    });
+  });
 });

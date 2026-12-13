@@ -1,8 +1,8 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { UPDATE_INSTRUCTION, VERSION } from '@doc-review/core';
+import { MAX_IMAGE_BYTES, UPDATE_INSTRUCTION, VERSION } from '@doc-review/core';
 import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, MAX_BODY_BYTES, type AppOptions } from '../src/app';
@@ -512,6 +512,176 @@ describe('reading a review', () => {
 
   it('rejects a revision request that the provider does not identify', async () => {
     const response = await app.request('/api/v1/reviews/r_x/documents/d_x/revisions/1');
+
+    expect(response.status).toBe(401);
+  });
+});
+
+describe('images', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const PNG_SHA = createHash('sha256').update(PNG).digest('hex');
+
+  function upload(body: unknown, headers: Record<string, string> = {}) {
+    return app.request('/api/v1/images', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  const png = { type: 'image/png', content: PNG.toString('base64') };
+
+  async function publishWithImage(path = 'docs/plan.md', review?: string) {
+    return publishOk({
+      ...(review ? { review } : { new: true }),
+      files: [{ ...doc(path, '![a](a.png)\n'), images: { 'a.png': PNG_SHA } }],
+    });
+  }
+
+  function fetchImage(reviewId: string, sha256: string) {
+    return app.request(`/api/v1/reviews/${reviewId}/images/${sha256}`, {
+      headers: { 'X-Test-User': 'reader' },
+    });
+  }
+
+  it('stores a new image with 201 and its sha256, and one it holds with 200', async () => {
+    const first = await upload(png);
+    const second = await upload(png);
+
+    expect(first.status).toBe(201);
+    expect(await first.json()).toEqual({ sha256: PNG_SHA });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ sha256: PNG_SHA });
+  });
+
+  it('answers 401 to an upload without the agent token', async () => {
+    const response = await upload(png, { Authorization: '' });
+
+    expect(response.status).toBe(401);
+  });
+
+  it('answers 400 naming type for a type that does not match the content', async () => {
+    const response = await upload({ ...png, type: 'image/gif' });
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ProblemBody).invalidParams).toEqual([
+      { name: 'type', reason: 'Does not match the content.' },
+    ]);
+  });
+
+  it('answers 400 naming content for content that is no image or not base64', async () => {
+    for (const content of [Buffer.from('ssh-ed25519 AAAA').toString('base64'), 'not base64!']) {
+      const response = await upload({ ...png, content });
+
+      expect(response.status, content).toBe(400);
+      expect(((await response.json()) as ProblemBody).invalidParams.map((p) => p.name)).toEqual([
+        'content',
+      ]);
+    }
+  });
+
+  it('answers 400 naming type for a type that is no image type', async () => {
+    const response = await upload({ ...png, type: 'text/html' });
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ProblemBody).invalidParams).toEqual([
+      {
+        name: 'type',
+        reason: 'Must be image/png, image/jpeg, image/gif, image/webp or image/svg+xml.',
+      },
+    ]);
+  });
+
+  it('answers 413 for an image over 10 MB', async () => {
+    const large = Buffer.alloc(MAX_IMAGE_BYTES + 1);
+    PNG.copy(large);
+
+    const response = await upload({ ...png, content: large.toString('base64') });
+
+    expect(response.status).toBe(413);
+  });
+
+  it('accepts an image of exactly 10 MB', async () => {
+    const large = Buffer.alloc(MAX_IMAGE_BYTES);
+    PNG.copy(large);
+
+    const response = await upload({ ...png, content: large.toString('base64') });
+
+    expect(response.status).toBe(201);
+  });
+
+  it('returns the revision with the image that each of its paths names', async () => {
+    await upload(png);
+    const answer = await publishWithImage();
+
+    const response = await app.request(
+      `/api/v1/reviews/${answer.review.id}/documents/${answer.files[0].documentId}/revisions/1`,
+      { headers: { 'X-Test-User': 'reader' } },
+    );
+
+    expect(await response.json()).toMatchObject({ images: { 'a.png': PNG_SHA } });
+  });
+
+  it('refuses a publish whose image names no uploaded image, naming the path', async () => {
+    const response = await publishRequest({
+      files: [{ ...doc('docs/plan.md', '![a](a.png)\n'), images: { 'a.png': PNG_SHA } }],
+    });
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ProblemBody).invalidParams).toEqual([
+      { name: 'files[0].images.a.png', reason: 'Names no uploaded image.' },
+    ]);
+  });
+
+  it('refuses a publish whose images map holds something other than a sha256', async () => {
+    const response = await publishRequest({
+      files: [{ ...doc('docs/plan.md', 'x\n'), images: { 'a.png': 'A'.repeat(64) } }],
+    });
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as ProblemBody).invalidParams).toEqual([
+      {
+        name: 'files[0].images.a.png',
+        reason: 'Must be the lowercase hex sha256 of an uploaded image.',
+      },
+    ]);
+  });
+
+  it('serves an image of the review with its type and headers that keep it inert', async () => {
+    await upload(png);
+    const answer = await publishWithImage();
+
+    const response = await fetchImage(answer.review.id, PNG_SHA);
+
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(PNG);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    );
+    expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+  });
+
+  it("answers the same 404 for another review's image as for one that does not exist", async () => {
+    await upload(png);
+    await publishWithImage('docs/plan.md');
+    const other = await publishOk({ new: true, files: [doc('docs/other.md', 'x\n')] });
+
+    const outside = await fetchImage(other.review.id, PNG_SHA);
+    const missing = await fetchImage(other.review.id, 'f'.repeat(64));
+
+    expect(outside.status).toBe(404);
+    expect(missing.status).toBe(404);
+    expect(await outside.json()).toEqual(await missing.json());
+  });
+
+  it('answers 401 to an image request that the provider does not identify', async () => {
+    const response = await app.request(`/api/v1/reviews/r_x/images/${PNG_SHA}`);
 
     expect(response.status).toBe(401);
   });

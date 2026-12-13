@@ -189,8 +189,8 @@ The SQLite store has these tables:
 | `revisions` | published revision | document id, number, content, SHA-256, publisher, time, change note |
 | `comments` | comment or reply | review id, document id, thread root id (empty for a root), author, author kind (`human` or `agent`), body, whether it was sent to the agent, for an agent reply the sequence number of the event it answered and whether it plans a change, state (`open` or `resolved`), who resolved it, times |
 | `anchors` | root comment on one revision | comment id, revision id, quote, about 40 characters of context on each side, start and end offsets in the rendered text, source span when known, diagram index for a comment on a diagram, from milestone 4 for a comment on a picture its kind, identity, index and image SHA-256, status (`placed`, `moved` or `orphaned`), the source lines that the agent's events give |
-| `images` | image the tool uploaded, from milestone 4 | SHA-256, media type, size, content |
-| `revision_images` | image path that a revision names, from milestone 4 | revision id, path as the document writes it, image SHA-256 |
+| `images` | image the tool uploaded | SHA-256, media type, size, content |
+| `revision_images` | image path that a revision names | revision id, path as the document writes it, image SHA-256 |
 | `owner_codes` | one-time code in an author's private link | review id, code, created time, time it was used |
 | `checkpoints` | reviewer and document | review id, user id, document id, revision number, time of the Mark as reviewed click |
 | `events` | lasting change to a review | sequence number, review id, type, payload, time |
@@ -234,9 +234,10 @@ script, to a document outside the review, to a `file://` address, and to a
 path above the repository's root. Links to other sites work as on any web
 page.
 
-Local images are left as written. The server holds only the review's
-documents, so a local image doesn't load. From milestone 4, the tool
-uploads them, as described under [Pictures](#pictures).
+The tool uploads the local images that a document names, and the page loads
+each one from the server, as described under [Pictures](#pictures). A local
+image that the tool did not upload keeps its address as written, so it does
+not load.
 
 A single line break inside a paragraph renders as a space, as on GitHub.
 The pipeline therefore leaves out md-redline's optional `keepLineBreaks`
@@ -293,7 +294,10 @@ describes. A format plugin provides these functions:
 - converting a revision's text into the form the server stores, such as
   markdown with every line ending converted, as described above;
 - rendering a revision to sanitized HTML, with source positions on its
-  blocks, given the document's path so that links resolve;
+  blocks, given the document's path so that links resolve, and the address
+  of each uploaded image so that images load;
+- listing the images whose address names a local file, which the tool
+  uploads;
 - producing the rendered text that anchors refer to, identical on server and
   browser except inside content that only the browser can draw, such as
   Mermaid diagrams;
@@ -548,9 +552,8 @@ revision, and step 4 searches for it.
 
 ### Pictures
 
-Today the server holds only each revision's text, so a local image does not
-load. From milestone 4, `doc-review publish` uploads the local images that
-each document names, in markdown and HTML documents alike:
+`doc-review publish` uploads the local images that each document names, in
+markdown and HTML documents alike, so the page can show them:
 
 - The tool finds each image path that names a local file, in an HTML `img`
   element or a markdown image. It resolves the path against the document's
@@ -558,16 +561,18 @@ each document names, in markdown and HTML documents alike:
 - It uploads a file only when the file sits inside the document's
   repository and holds a PNG, JPEG, GIF, WebP or SVG image, judged by its
   content. For a document outside any git repository, the file must sit
-  inside the document's folder, which also names the document. A document therefore cannot make the tool upload another file,
-  such as a private key, by naming it.
+  inside the document's folder, which stands in for its repository when the
+  document is outside git. A document therefore cannot make the tool upload
+  another file, such as a private key, by naming it.
 - An image may hold at most 10 MB.
 - The server stores each image once, keyed by its SHA-256. Revisions and
   reviews therefore share an image that did not change. Each revision
   records which image each of its paths named when the agent published it.
 
-An HTML document whose image breaks those rules breaks the review standard,
-so publish refuses it. A markdown document has no standard, so publish
-prints a warning for such an image and leaves it unloaded.
+A markdown document has no standard, so publish prints a warning for an
+image that breaks those rules and leaves it unloaded. From milestone 4, such
+an image in an HTML document breaks the review standard, so publish refuses
+the document.
 
 The web client loads each image from an address under the review, so only
 the review's readers can fetch it. The server sends each image with a
@@ -575,21 +580,11 @@ content security policy that stops an SVG image's scripts from running when
 someone opens its address directly. An image never changes under its
 address, so browsers may cache it for good.
 
-Milestone 4 brings these changes to the HTTP API, and each joins the table
-under [HTTP API](#http-api) in the change that builds it:
+The table under [HTTP API](#http-api) lists the endpoints that upload and
+serve images, and the `images` map that a publish and a revision carry.
+Comments on pictures bring these further changes to the HTTP API in
+milestone 4, and each joins the table in the change that builds it:
 
-- `POST /api/v1/images` takes one image from the tool, with the agent
-  token, as `{"type", "content"}` with the content in base64. The server
-  checks the type against the content, and answers with the image's
-  `sha256`. The answer is 201 for a new image and 200 for one it already
-  holds.
-- Each file in the body of `POST /api/v1/publish` gains `images`, which maps
-  each image path, as the document writes it, to an image's `sha256`. A
-  `sha256` that names no stored image gets 400, which names it.
-- `GET /api/v1/reviews/{id}/images/{sha256}` returns the image to a reader
-  of the review. An image that no revision of the review names gets 404.
-- `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` also returns
-  the revision's `images` map, so the web client can find each image.
 - A hint in the publish body's `anchors` may also be
   `{"picture": "<identity>"}`, as described under
   [Comments on pictures](#comments-on-pictures).
@@ -1192,11 +1187,13 @@ review after the first file's name, such as `plan.md`. A publish with
 `--title` to a review that already exists renames the review. Open pages
 show the new title when they next load the review.
 
-A file whose content matches its document's latest revision gets no new
-revision. The server compares SHA-256 hashes after converting line endings,
-and `publish` names each file it skipped. When every file is unchanged, the
-publish adds no revision and sends no `revision.published` event. It still
-reopens a closed review, as described below.
+A file whose content and images match its document's latest revision gets
+no new revision. The server compares SHA-256 hashes after converting line
+endings, and it compares the image that each image path names, so a changed
+image alone makes a new revision. `publish` names each file it skipped. When
+every file is unchanged, the publish adds no revision and sends no
+`revision.published` event. It still reopens a closed review, as described
+below.
 
 A closed review stays readable, so reviewers can still open every
 revision, diff and thread. Nobody can comment, reply, edit or mark a
@@ -1534,15 +1531,17 @@ The tool and the web client reach the server through the endpoints below,
 which the server serves today. The features still to come bring their own
 endpoints, and each joins this table in the change that builds it. Those
 features are `doc-review delete` in milestone 3, the owner's private link
-and `doc-review login` with their providers, and the images and picture
-comments of milestone 4, described under [Pictures](#pictures).
+and `doc-review login` with their providers, and the picture comments of
+milestone 4, described under [Pictures](#pictures).
 
 | Endpoint | Who calls it | What it does |
 | --- | --- | --- |
 | `GET /api/version` | the tool, once per command | Returns the server's version and the oldest tool version it supports, such as `{"version": "0.1.0", "clientVersions": {"min": "0.1.0"}}`. A request with a `Doc-Review-Nonce` header also gets a `tokenProof` field, the lowercase hex HMAC-SHA256 of the header's value, keyed with the agent token. The server leaves `tokenProof` out when the nonce is empty or longer than 256 characters. A request without the header gets the answer above, unchanged. |
-| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "title"?, "note"?, "anchors"?, "files": [{"repository", "path", "content"}]}`. `title` carries `--title`, of at most 200 characters. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
+| `POST /api/v1/publish` | the tool, with the agent token | Publishes files as new revisions, as `doc-review publish` describes. The body is `{"review"?, "new"?, "title"?, "note"?, "anchors"?, "files": [{"repository", "path", "content", "images"?}]}`. `title` carries `--title`, of at most 200 characters. `anchors` holds the hints of `--anchors`, keyed by the id of a thread's root comment. Each hint is `{"quote": "<new text>"}` or `"removed"`. A file's `images` maps each image path, as the document writes it, to the `sha256` of an image that `POST /api/v1/images` stored, and a `sha256` that names no stored image gets 400 naming the path. The answer gives the review's id, link, and whether it was created or reopened, and for each file its `documentId`, its revision number and whether it was skipped. |
 | `GET /api/v1/reviews/{id}` | the web client and the tool | Returns the review's title, state and owner, and its documents, each with its list of revisions. For a signed-in reader, each document on which the reader has a checkpoint also gives it as `checkpoint`, with its revision and time. After the author's first **Update the docs**, `updateRequestedAt` gives the time of the latest `publish.requested` event. Every reader, the agent token included, gets `agent` as `{"watching", "since"}`, the agent status that the `agent.status` event carries. A tool such as a task board can then tell whether an agent still watches a review that nobody closed. Reading the review doesn't count as watching. The page compares the owner's id with the reader's own to decide whether it is an owner browser. |
-| `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. |
+| `GET /api/v1/reviews/{id}/documents/{document}/revisions/{n}` | the web client | Returns one revision's stored text, with its number, hash, time and change note. Its `images` maps each image path that the revision names to the image's `sha256`, so the web client can find each image. |
+| `POST /api/v1/images` | the tool, with the agent token | Stores one image for a publish to name. The body is `{"type", "content"}`, with the content in base64 and `type` one of `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/svg+xml`. The server judges the type by the content and compares it with `type`. It answers `{"sha256"}`, with 201 for a new image and 200 for one it already holds. Content that is not base64, or not an image of that type, gets 400 naming `content` or `type`. |
+| `GET /api/v1/reviews/{id}/images/{sha256}` | the web client | Returns an image that a revision of the review names, with its media type. An image that no revision of the review names gets the same 404 as one that does not exist. The answer carries `X-Content-Type-Options: nosniff` and a content security policy that runs no script and loads nothing, and browsers may cache it for good. |
 | `POST /api/v1/reviews/{id}/documents/{document}/checkpoint` | the web client | Marks a revision of the document as reviewed for the signed-in reader, as **Mark as reviewed** does. The body is `{"revision"}`. The answer gives the document's id and the reader's checkpoint, with its revision and time. A checkpoint only moves forward, so a revision at or before the checkpoint changes nothing and sends no event. Otherwise the server sends a `revision.reviewed` event. A revision the document doesn't have gets 400 naming `revision`. A closed review gets 409, and the agent token gets 403. |
 | `GET /api/v1/me` | the web client | Returns the signed-in user's id and name, so the page offers editing and deleting only on the user's own comments. |
 | `GET /api/v1/reviews?repository=<name>&path=<path>` | the tool | Lists the caller's reviews that hold the document, newest first, so a command can take one of a review's files in place of its id. One document sits in few reviews, so the list is not paged. |
@@ -1581,8 +1580,8 @@ each one in `invalidParams`. A 400 that refuses the whole request names none.
 Examples are a Host header that names a host the server does not serve, and a
 body that is not JSON. These statuses carry a meaning of their own:
 
-- 413 means a revision is over 2 MB, a comment is over 10 KB, or the whole
-  request is over 32 MB. For a revision over 2 MB, `invalidParams` names the
+- 413 means a revision is over 2 MB, an image is over 10 MB, a comment is
+  over 10 KB, or the whole request is over 32 MB. For a revision over 2 MB, `invalidParams` names the
   file.
 - 403 means the caller may not make that change, such as an edit of
   someone else's comment, or that the request came from another site, as
@@ -1962,12 +1961,12 @@ this provider.
   directory. A missing or wrong proof means no server is recorded. The tool
   then starts its own server on `DOC_REVIEW_PORT`, which fails with the
   port-in-use error when the other process holds that port.
-- **Files the tool reads.** From milestone 4, the tool uploads an image
+- **Files the tool reads.** The tool uploads an image
   file that a document names only when the file sits inside the document's
   repository, or its folder outside a repository, and holds an image, as
   described under [Pictures](#pictures).
 - **Limits.** A revision may hold at most 2 MB and a comment at most 10 KB.
-  From milestone 4, an image may hold at most 10 MB.
+  An image may hold at most 10 MB.
   The server doesn't limit how often anyone writes. It is an internal tool,
   and only colleagues in the company's tenant can reach it.
 - **Reviewer text reaching the agent.** Every comment reaches the agent's
@@ -2054,11 +2053,11 @@ We write these parts from scratch:
   anchoring test also covers HTML documents with made-up pairs under
   `test-documents/pairs/`. A browser test checks that a document's CSS
   changes nothing outside the card that holds it.
-- **The review standard and pictures.** From milestone 4, tests give the
-  standard's check one made-up document per rule, and check that the tool
-  refuses to upload a file outside the repository or a file that holds no
-  image. Re-anchoring tests cover comments on pictures whose element, file
-  name or image changed.
+- **The review standard and pictures.** Tests check that the tool refuses
+  to upload a file outside the repository or a file that holds no image.
+  From milestone 4, tests also give the standard's check one made-up
+  document per rule. Re-anchoring tests cover comments on pictures whose
+  element, file name or image changed.
 - **API tests.** A fake sign-in provider lets tests act as several users.
 - **Command-line tests.** These cover cursor handling, reconnects, the
   exact output of `watch` and `wait`, and which comments they print.

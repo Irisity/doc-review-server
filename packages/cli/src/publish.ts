@@ -2,16 +2,23 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AnchorHint } from '@doc-review/core';
-import { PUBLISH_TIMEOUT_MS } from './client';
+import { PUBLISH_TIMEOUT_MS, type ApiClient } from './client';
 import { CliError, UsageError } from './errors';
-import { nameDocument, type DocumentName } from './naming';
+import { findImages, type LocalImage } from './images';
+import { nameDocument, type NamedDocument } from './naming';
 import type { Context } from './main';
 import { connectClient } from './server';
 
 export const PUBLISH_HELP = `Usage: doc-review publish [--review <id> | --new] [--title <text>] [--note <text>] [--anchors <file>] [--json] <file>...
 
 Uploads the files as new revisions of their documents, and prints the review's
-id and link. A file that matches its document's latest revision is skipped.
+id and link. A file that matches its document's latest revision, images
+included, is skipped.
+
+Each local image that a file names is uploaded too, when it sits inside the
+file's repository, or inside the file's folder outside a repository, and holds
+a PNG, JPEG, GIF, WebP or SVG image of at most 10 MB. Publish warns about any
+other image, which will not load.
 
 Without --review, publish continues the newest review that holds any of the
 files, and reopens it if it is closed. Only when no review holds them does it
@@ -91,8 +98,14 @@ export async function publishCommand(args: string[], context: Context): Promise<
     }
     seen.set(key, file.argument);
   }
+  const found = files.map((file) => {
+    const { images, refusals } = findImages(file);
+    for (const refusal of refusals) context.err(`${file.argument}: ${refusal}`);
+    return images;
+  });
 
   const { client, connection } = await connectClient(context.connectOptions, context.err);
+  const imageMaps = await uploadImages(client, found);
   const response = await client.post<PublishResponse>(
     '/api/v1/publish',
     {
@@ -101,7 +114,12 @@ export async function publishCommand(args: string[], context: Context): Promise<
       ...(values.title !== undefined && { title: values.title }),
       ...(values.note !== undefined && { note: values.note }),
       ...(anchors !== undefined && { anchors }),
-      files: files.map(({ repository, path, content }) => ({ repository, path, content })),
+      files: files.map(({ repository, path, content }, index) => ({
+        repository,
+        path,
+        content,
+        ...(imageMaps[index].size > 0 && { images: Object.fromEntries(imageMaps[index]) }),
+      })),
     },
     PUBLISH_TIMEOUT_MS,
   );
@@ -131,6 +149,41 @@ export async function publishCommand(args: string[], context: Context): Promise<
   }
   context.out(`${lines.join('\n')}\n`);
   return 0;
+}
+
+/**
+ * Upload each image that the documents name, once per file however many
+ * documents name it. Returns, for each document, the `sha256` of each of its
+ * images by `src`.
+ */
+export async function uploadImages(
+  client: Pick<ApiClient, 'post'>,
+  documents: readonly Map<string, LocalImage>[],
+): Promise<Map<string, string>[]> {
+  const uploads = new Map<string, Promise<string>>();
+  const upload = (image: LocalImage) => {
+    let sha256 = uploads.get(image.realPath);
+    if (!sha256) {
+      sha256 = client
+        .post<{
+          sha256: string;
+        }>(
+          '/api/v1/images',
+          { type: image.type, content: image.content.toString('base64') },
+          PUBLISH_TIMEOUT_MS,
+        )
+        .then((answer) => answer.sha256);
+      uploads.set(image.realPath, sha256);
+    }
+    return sha256;
+  };
+  const maps: Map<string, string>[] = [];
+  for (const images of documents) {
+    const map = new Map<string, string>();
+    for (const [src, image] of images) map.set(src, await upload(image));
+    maps.push(map);
+  }
+  return maps;
 }
 
 /**
@@ -173,9 +226,11 @@ function readHints(cwd: string, argument: string): Record<string, AnchorHint> {
   return parsed as Record<string, AnchorHint>;
 }
 
-interface ReadDocument extends DocumentName {
+interface ReadDocument extends NamedDocument {
   /** The file as the command line named it. */
   argument: string;
+  /** The file's path with symbolic links resolved. */
+  realPath: string;
   content: string;
 }
 
@@ -203,5 +258,5 @@ export function readDocument(absolutePath: string, argument: string): ReadDocume
   } catch {
     throw new CliError(`${argument} is not UTF-8 text.`);
   }
-  return { ...nameDocument(real), argument, content };
+  return { ...nameDocument(real), argument, realPath: real, content };
 }

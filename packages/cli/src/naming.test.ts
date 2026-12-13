@@ -58,6 +58,7 @@ describe('nameDocument', () => {
     expect(nameDocument(join(dir, 'docs', 'plan.md'))).toEqual({
       repository: 'Irisity/irisplus-ent',
       path: 'docs/plan.md',
+      inRepository: true,
     });
   });
 
@@ -76,6 +77,7 @@ describe('nameDocument', () => {
     expect(nameDocument(join(dir, 'docs', 'plan.md'))).toEqual({
       repository: 'local-only',
       path: 'docs/plan.md',
+      inRepository: true,
     });
   });
 
@@ -84,6 +86,10 @@ describe('nameDocument', () => {
     mkdirSync(folder);
     writeFileSync(join(folder, 'idea.md'), 'idea\n');
 
-    expect(nameDocument(join(folder, 'idea.md'))).toEqual({ repository: 'notes', path: 'idea.md' });
+    expect(nameDocument(join(folder, 'idea.md'))).toEqual({
+      repository: 'notes',
+      path: 'idea.md',
+      inRepository: false,
+    });
   });
 });

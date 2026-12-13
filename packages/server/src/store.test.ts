@@ -47,9 +47,11 @@ describe('Store', () => {
   it('brings a store of schema version 1 up to the current schema, and keeps its data', () => {
     const path = join(dir, 'doc-review.db');
     new Store(path).close();
-    // Undo versions 3 and 2, so the file holds what a version 1 server wrote.
+    // Undo versions 4, 3 and 2, so the file holds what a version 1 server wrote.
     const db = new DatabaseSync(path);
-    db.exec(`ALTER TABLE comments DROP COLUMN planned_change;
+    db.exec(`DROP TABLE revision_images;
+      DROP TABLE images;
+      ALTER TABLE comments DROP COLUMN planned_change;
       ALTER TABLE anchors DROP COLUMN line_start;
       ALTER TABLE anchors DROP COLUMN line_end;
       DROP INDEX comments_by_review;
@@ -70,6 +72,10 @@ describe('Store', () => {
       raw.prepare('PRAGMA table_info(comments)').all() as { name: string }[]
     ).map((column) => column.name);
     expect(commentColumns).toContain('planned_change');
+    const tables = (
+      raw.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as { name: string }[]
+    ).map((table) => table.name);
+    expect(tables).toEqual(expect.arrayContaining(['images', 'revision_images']));
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(store.userName('local:anna')).toBe('anna');
     store.close();
@@ -118,6 +124,62 @@ describe('Store', () => {
     expect(store.revisionHash('d_2', 1)).toBe('c'.repeat(64));
     expect(store.revisionHash('d_1', 3)).toBeUndefined();
     store.close();
+  });
+
+  describe('images', () => {
+    const png = (seed: number) => ({
+      sha256: String(seed).repeat(64),
+      mediaType: 'image/png',
+      content: new Uint8Array([0x89, 0x50, seed]),
+    });
+
+    function storeWithTwoReviews(): Store {
+      const store = new Store(':memory:');
+      store.saveUser({ id: 'local:anna', name: 'anna' });
+      for (const id of ['r_1', 'r_2']) {
+        store.createReview({
+          id,
+          title: 'plan.md',
+          owner: 'local:anna',
+          state: 'open',
+          createdAt: '2026-12-03T10:00:00.000Z',
+        });
+        store.createDocument({ id: `d_${id}`, reviewId: id, repository: 'repo', path: 'plan.md' });
+      }
+      return store;
+    }
+
+    it('stores an image once, and tells whether it was new', () => {
+      const store = new Store(':memory:');
+
+      expect(store.saveImage(png(1))).toBe(true);
+      expect(store.saveImage(png(1))).toBe(false);
+
+      expect(store.hasImage(png(1).sha256)).toBe(true);
+      expect(store.hasImage(png(2).sha256)).toBe(false);
+      store.close();
+    });
+
+    it("gives a review's image only when a revision of that review names it", () => {
+      const store = storeWithTwoReviews();
+      store.saveImage(png(1));
+      store.saveImage(png(2));
+      store.addRevision({
+        documentId: 'd_r_1',
+        number: 1,
+        content: '![a](a.png)',
+        sha256: 'a'.repeat(64),
+        publisher: 'local:anna',
+        publishedAt: '2026-12-03T10:00:00.000Z',
+        images: new Map([['a.png', png(1).sha256]]),
+      });
+
+      expect(store.reviewImage('r_1', png(1).sha256)).toEqual(png(1));
+      expect(store.reviewImage('r_2', png(1).sha256)).toBeUndefined();
+      expect(store.reviewImage('r_1', png(2).sha256)).toBeUndefined();
+      expect(store.getRevision('d_r_1', 1)?.images).toEqual({ 'a.png': png(1).sha256 });
+      store.close();
+    });
   });
 
   describe('telling listeners about new events', () => {

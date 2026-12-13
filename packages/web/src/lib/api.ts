@@ -1,3 +1,5 @@
+import type { ImageAddress } from '@doc-review/core';
+
 /** One revision of a document, as the review lists it. */
 export interface RevisionSummary {
   number: number;
@@ -39,6 +41,22 @@ export interface Review {
 export interface Revision extends RevisionSummary {
   /** The revision's text, with its line endings converted. */
   content: string;
+  /** The `sha256` of the image that each image path names, by path as the document writes it. */
+  images: Record<string, string>;
+}
+
+/**
+ * The address of each image of a revision of the review, by its path as the
+ * document writes it, or undefined for a path that names no uploaded image.
+ */
+export function imageAddresses(
+  reviewId: string,
+  images: Readonly<Record<string, string>>,
+): ImageAddress {
+  return (src) =>
+    Object.hasOwn(images, src)
+      ? `/api/v1/reviews/${encodeURIComponent(reviewId)}/images/${encodeURIComponent(images[src])}`
+      : undefined;
 }
 
 /** Why a request to the server failed, worded for the reader. */
@@ -123,10 +141,11 @@ export function fetchRevision(
   number: number,
   fetchFn: typeof fetch = fetch,
 ): Promise<Revision> {
+  // A server not yet restarted after `npm run build` sends no images.
   return getJson<Revision>(
     `/api/v1/reviews/${encodeURIComponent(reviewId)}/documents/${encodeURIComponent(documentId)}/revisions/${number}`,
     fetchFn,
-  );
+  ).then((revision) => ({ ...revision, images: revision.images ?? {} }));
 }
 
 /** The person this browser signs in as. */

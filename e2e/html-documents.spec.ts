@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from './harness';
 
 // An HTML document renders in the review page from its own HTML. Only a
@@ -276,4 +278,40 @@ test("an HTML document's CSS styles only the document, follows the page's theme,
   const marked = await highlight.evaluate((element) => getComputedStyle(element).backgroundColor);
   expect([pageBackground, marked].includes('rgb(0, 255, 0)')).toBe(false);
   expect(marked).not.toBe('rgb(0, 255, 0)');
+});
+
+// A 2 by 1 PNG, and an SVG image of 30 by 20 pixels.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=',
+  'base64',
+);
+const SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20"/></svg>\n';
+
+test('the page loads the local images that markdown and HTML documents name from the server', async ({
+  agent,
+  reviewer,
+}) => {
+  mkdirSync(join(agent.checkout, 'docs', 'img'), { recursive: true });
+  writeFileSync(join(agent.checkout, 'docs', 'img', 'chart.png'), PNG);
+  writeFileSync(join(agent.checkout, 'docs', 'img', 'flow.svg'), SVG);
+  agent.write('docs/plan.md', '# Plan\n\n![The chart](img/chart.png)\n');
+  agent.write(
+    'docs/report.html',
+    '<!doctype html><html><body><p><img src="img/flow.svg" alt="The flow"></p></body></html>\n',
+  );
+  const published = JSON.parse(
+    await agent.run(['publish', '--json', 'docs/plan.md', 'docs/report.html']),
+  ) as { review: { url: string }; files: { documentId: string }[] };
+  const page = await reviewer('anna');
+  const path = new URL(published.review.url).pathname;
+
+  await page.goto(path);
+  const chart = page.getByRole('img', { name: 'The chart' });
+  await expect(chart).toHaveAttribute('src', /^\/api\/v1\/reviews\/r_\w+\/images\/[0-9a-f]{64}$/);
+  await expect.poll(() => chart.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(2);
+
+  await page.goto(`${path}?document=${published.files[1].documentId}`);
+  const flow = page.getByRole('img', { name: 'The flow' });
+  await expect.poll(() => flow.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(30);
 });

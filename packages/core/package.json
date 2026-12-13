@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./formats": "./src/formats.ts",
+    "./images": "./src/images.ts",
     "./version": "./src/version.ts"
   },
   "dependencies": {

@@ -1,7 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, createHmac } from 'node:crypto';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -238,6 +248,123 @@ describe('doc-review publish', () => {
     } finally {
       await holder.close();
     }
+  });
+});
+
+describe('doc-review publish with images', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7, 7]);
+  const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+  /** Fetch a path of the server with the agent token. */
+  async function serverGet(path: string): Promise<Response> {
+    const token = readFileSync(join(sandbox.dataDir, 'agent-token'), 'utf8').trim();
+    return fetch(`http://127.0.0.1:${sandbox.port}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+
+  async function revisionImages(published: Published, index = 0) {
+    const file = published.files[index];
+    const response = await serverGet(
+      `/api/v1/reviews/${published.review.id}/documents/${file.documentId}/revisions/${file.revision}`,
+    );
+    return ((await response.json()) as { images: Record<string, string> }).images;
+  }
+
+  it('uploads the local images that markdown and HTML documents name, and the server serves them', async () => {
+    mkdirSync(join(checkout, 'docs', 'img'));
+    writeFileSync(join(checkout, 'docs', 'img', 'chart.png'), PNG);
+    write('docs/plan.md', '# Plan\n\n![chart](img/chart.png)\n');
+    write('docs/report.html', '<p><img src="/docs/img/chart.png" alt="chart"></p>');
+
+    const published = await publishJson('docs/plan.md', 'docs/report.html');
+
+    expect(await revisionImages(published, 0)).toEqual({ 'img/chart.png': sha256(PNG) });
+    expect(await revisionImages(published, 1)).toEqual({ '/docs/img/chart.png': sha256(PNG) });
+    const image = await serverGet(`/api/v1/reviews/${published.review.id}/images/${sha256(PNG)}`);
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(PNG);
+  });
+
+  it('publishes a new revision when only an image changed', async () => {
+    writeFileSync(join(checkout, 'docs', 'chart.png'), PNG);
+    write('docs/plan.md', '![chart](chart.png)\n');
+    await publishJson('docs/plan.md');
+    const changed = Buffer.concat([PNG, Buffer.from([8])]);
+    writeFileSync(join(checkout, 'docs', 'chart.png'), changed);
+
+    const published = await publishJson('docs/plan.md');
+
+    expect(published.files[0]).toMatchObject({ revision: 2, skipped: false });
+    expect(await revisionImages(published)).toEqual({ 'chart.png': sha256(changed) });
+  });
+
+  it('warns about each image it refuses, and still publishes a markdown document', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'doc-review-outside-'));
+    try {
+      writeFileSync(join(outside, 'secret.png'), PNG);
+      symlinkSync(join(outside, 'secret.png'), join(checkout, 'docs', 'linked.png'));
+      writeFileSync(join(checkout, 'docs', 'key.png'), 'ssh-ed25519 AAAA private\n');
+      writeFileSync(join(checkout, 'docs', 'huge.png'), PNG);
+      truncateSync(join(checkout, 'docs', 'huge.png'), 10 * 1024 * 1024 + 1);
+      write(
+        'docs/plan.md',
+        '![a](../../a.png) ![b](linked.png) ![c](key.png) ![d](missing.png) ![e](huge.png)\n',
+      );
+
+      const output = await tool('publish', '--json', 'docs/plan.md');
+
+      expect(output.code, output.stderr).toBe(0);
+      expect(output.stderr.trim().split('\n')).toEqual([
+        "docs/plan.md: The image ../../a.png will not load, because it names no file inside the document's repository.",
+        "docs/plan.md: The image linked.png will not load, because the file it names leads outside the document's repository.",
+        'docs/plan.md: The image key.png will not load, because the file holds no PNG, JPEG, GIF, WebP or SVG image.',
+        'docs/plan.md: The image missing.png will not load, because the file does not exist.',
+        'docs/plan.md: The image huge.png will not load, because the file is larger than 10 MB.',
+      ]);
+      const published = JSON.parse(output.stdout) as Published;
+      expect(await revisionImages(published)).toEqual({});
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  // Root reads a file with mode 0o000, so the refusal cannot happen there.
+  it.skipIf(process.getuid?.() === 0)(
+    'warns about an image it cannot read, and still publishes the document',
+    async () => {
+      writeFileSync(join(checkout, 'docs', 'locked.png'), PNG);
+      chmodSync(join(checkout, 'docs', 'locked.png'), 0o000);
+      write('docs/plan.md', '![locked](locked.png)\n');
+
+      const output = await tool('publish', '--json', 'docs/plan.md');
+
+      expect(output.code, output.stderr).toBe(0);
+      const lines = output.stderr.trim().split('\n');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('docs/plan.md: The image locked.png will not load, because');
+      expect(await revisionImages(JSON.parse(output.stdout) as Published)).toEqual({});
+    },
+  );
+
+  it("refuses an image outside the document's folder for a document outside any repository", async () => {
+    const notes = join(sandbox.root, 'notes');
+    mkdirSync(join(notes, 'inner'), { recursive: true });
+    writeFileSync(join(sandbox.root, 'above.png'), PNG);
+    writeFileSync(join(notes, 'inner', 'ok.png'), PNG);
+    writeFileSync(join(notes, 'idea.md'), '![up](../above.png) ![ok](inner/ok.png)\n');
+
+    const output = await runLauncher(TOOL_LAUNCHER, ['publish', '--json', 'idea.md'], {
+      env: sandbox.env,
+      cwd: notes,
+    });
+
+    expect(output.code, output.stderr).toBe(0);
+    expect(output.stderr.trim()).toBe(
+      "idea.md: The image ../above.png will not load, because it names no file inside the document's folder.",
+    );
+    expect(await revisionImages(JSON.parse(output.stdout) as Published)).toEqual({
+      'inner/ok.png': sha256(PNG),
+    });
   });
 });
 

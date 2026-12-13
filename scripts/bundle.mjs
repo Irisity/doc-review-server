@@ -21,9 +21,12 @@ const REQUIRE_BANNER =
   "import { createRequire as __createRequire } from 'node:module';\n" +
   'const require = __createRequire(import.meta.url);';
 
+// The tool renders documents to find the images they name, so it carries
+// core's parsers. It ships to every author, and the design asks it to stay
+// well under one megabyte, so it is minified. The server stays readable.
 const BUNDLES = [
   { entry: 'packages/server/src/main.ts', out: 'packages/server/dist/doc-review-server.mjs' },
-  { entry: 'packages/cli/src/main.ts', out: 'packages/cli/dist/doc-review.mjs' },
+  { entry: 'packages/cli/src/main.ts', out: 'packages/cli/dist/doc-review.mjs', minify: true },
 ];
 
 /** Bundle the server and the tool. */
@@ -35,9 +38,9 @@ export async function bundleAll() {
  * Bundle one entry file into one ES module, with paths from the repository's
  * root. The end-to-end tests bundle their server this way.
  *
- * @param {{ entry: string, out: string }} target
+ * @param {{ entry: string, out: string, minify?: boolean }} target
  */
-export async function bundle({ entry, out }) {
+export async function bundle({ entry, out, minify = false }) {
   const result = await build({
     entryPoints: [resolve(root, entry)],
     outfile: resolve(root, out),
@@ -46,6 +49,7 @@ export async function bundle({ entry, out }) {
     format: 'esm',
     target: 'node22',
     banner: { js: REQUIRE_BANNER },
+    minify,
     write: false,
     logLevel: 'warning',
   });

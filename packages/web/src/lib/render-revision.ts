@@ -1,4 +1,12 @@
-import { diffRevisions, formatFor, htmlFormat, type RenderedRevision } from '@doc-review/core';
+import {
+  diffRevisions,
+  formatFor,
+  htmlFormat,
+  type ImageAddress,
+  markdownFormat,
+  markdownRunSource,
+  type RenderedRevision,
+} from '@doc-review/core';
 import type { PageDiff } from './diff-marks';
 import { highlightCode } from './highlight';
 import { sanitizeRenderedMarkdown } from './sanitize-html';
@@ -14,6 +22,8 @@ export interface PageRevision {
   format: string;
   /** The code of each Mermaid diagram, in source order, as the server counts the diagrams. */
   diagramSources: string[];
+  /** The address of each image of the revision, which its removed blocks in a diff use too. */
+  imageUrl?: ImageAddress;
 }
 
 /**
@@ -30,20 +40,25 @@ export function pageHtml(html: string, format: string): string {
 /**
  * Render a revision's text for the page. `path` is the document's path from
  * its repository's root, which picks the format and which local links
- * resolve against.
+ * resolve against. `imageUrl` gives each local image its address, as
+ * `RenderContext` describes.
  */
-export function renderRevision(content: string, path: string): PageRevision {
+export function renderRevision(
+  content: string,
+  path: string,
+  imageUrl?: ImageAddress,
+): PageRevision {
   const format = formatFor(path);
-  const rendered = format.render(content, { path });
+  const rendered = format.render(content, { path, imageUrl });
   const html = pageHtml(rendered.html, format.name);
   const { text, diagrams } = rendered.rendered;
   const diagramSources = diagrams.map((diagram) => text.slice(diagram.start, diagram.end).trim());
-  return { html, content, rendered, format: format.name, diagramSources };
+  return { html, content, rendered, format: format.name, diagramSources, imageUrl };
 }
 
 /** Render a revision's text for the page, and give only its HTML. */
-export function renderRevisionHtml(content: string, path: string): string {
-  return renderRevision(content, path).html;
+export function renderRevisionHtml(content: string, path: string, imageUrl?: ImageAddress): string {
+  return renderRevision(content, path, imageUrl).html;
 }
 
 /**
@@ -55,13 +70,29 @@ export function pageDiff(older: PageRevision, newer: PageRevision, path: string)
     { source: older.content, ...older.rendered },
     { source: newer.content, ...newer.rendered },
   );
+  // A removed markdown block renders from its own source, so a reference-style
+  // image or link in it needs the older revision's definitions to resolve.
+  // `markdownRunSource` adds them, and other formats render the run as it is.
+  const runSource =
+    older.format === markdownFormat.name ? markdownRunSource(older.content) : undefined;
   return {
     diff,
     unitCount: newer.rendered.units.length,
+    // Removed blocks come from the older revision, so they show its images.
     removedHtml: diff.removedUnits.map((removed) =>
       removed.context === undefined
-        ? renderRevisionHtml(removed.source, path)
-        : removedInContext(removed.context, removed.source, path, removed.placement?.shared),
+        ? renderRevisionHtml(
+            runSource ? runSource(removed.span) : removed.source,
+            path,
+            older.imageUrl,
+          )
+        : removedInContext(
+            removed.context,
+            removed.source,
+            path,
+            older.imageUrl,
+            removed.placement?.shared,
+          ),
     ),
   };
 }
@@ -79,10 +110,11 @@ function removedInContext(
   context: readonly string[],
   source: string,
   path: string,
+  imageUrl: ImageAddress | undefined,
   shared: number = context.length,
 ): string {
   const template = document.createElement('template');
-  template.innerHTML = renderRevisionHtml(context.join('') + source, path);
+  template.innerHTML = renderRevisionHtml(context.join('') + source, path, imageUrl);
   // The rendered document sits inside the two elements that stand for its
   // `html` and `body`, and the run inside one element per start tag.
   const whole = shared >= context.length;

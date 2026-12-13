@@ -30,6 +30,7 @@ import {
   fetchComments,
   fetchMe,
   fetchReview,
+  imageAddresses,
   markReviewed,
   postReply,
   setThreadState,
@@ -464,15 +465,26 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
   // holds the document's id, and a document's path never changes.
   const shownPage = useMemo(
     () =>
-      shownRevision && documentPath ? renderRevision(shownRevision.content, documentPath) : null,
+      shownRevision && documentPath && reviewId
+        ? renderRevision(
+            shownRevision.content,
+            documentPath,
+            imageAddresses(reviewId, shownRevision.images),
+          )
+        : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [shownRevision],
   );
   const html = shownPage?.html ?? '';
   const olderShown = comparison && olderRevision?.state === 'ready' ? olderRevision.value : null;
   const diff = useMemo(() => {
-    if (!shownPage || !olderShown || !documentPath) return null;
-    return pageDiff(renderRevision(olderShown.content, documentPath), shownPage, documentPath);
+    if (!shownPage || !olderShown || !documentPath || !reviewId) return null;
+    const older = renderRevision(
+      olderShown.content,
+      documentPath,
+      imageAddresses(reviewId, olderShown.images),
+    );
+    return pageDiff(older, shownPage, documentPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownPage, olderShown]);
 

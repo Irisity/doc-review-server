@@ -242,7 +242,9 @@ describe('paintDiffBlocks on an HTML document', () => {
         inserted: [],
         deleted: [],
         addedUnits: [],
-        removedUnits: [{ before: 1, source: '', text: '', context: [], change: 0 }],
+        removedUnits: [
+          { before: 1, source: '', span: { start: 0, end: 0 }, text: '', context: [], change: 0 },
+        ],
       },
     };
 

@@ -7,6 +7,8 @@ import {
   compareVersions,
   isVersion,
   formatFor,
+  isImageType,
+  type ImageType,
   MAX_NONCE_LENGTH,
   NONCE_HEADER,
   UPDATE_INSTRUCTION,
@@ -29,6 +31,7 @@ import {
 import { addEventRoutes, EventHub } from './event-routes';
 import { liveEventView, threadsAwaitingAgent } from './events';
 import { randomId } from './ids';
+import { ImageError, uploadImage } from './images';
 import { problem, type InvalidParam } from './problem';
 import type { SignInProvider } from './provider';
 import type { User } from './user';
@@ -285,10 +288,85 @@ export function createApp(options: AppOptions): Hono {
           { name: `anchors.${error.commentId}`, reason: 'Names no thread of the review.' },
         ]);
       }
+      if (error.kind === 'unknown-image') {
+        return problem(c, 400, 'Invalid request', error.message, [
+          {
+            name: `files[${error.fileIndex}].images.${error.imagePath}`,
+            reason: 'Names no uploaded image.',
+          },
+        ]);
+      }
       return problem(c, 413, 'Revision too large', error.message, [
         { name: `files[${error.fileIndex}].content`, reason: 'Is larger than 2 MB.' },
       ]);
     }
+  });
+
+  // Stores one image for a later publish to name. Only the agent uploads.
+  app.post('/api/v1/images', async (c) => {
+    if (!agent(c)) {
+      c.header('WWW-Authenticate', 'Bearer');
+      return problem(c, 401, 'Agent token required', 'Only the agent can upload images.');
+    }
+    const parsed = await jsonBody(c);
+    if ('error' in parsed) return parsed.error;
+    const { body } = parsed;
+    const invalid: InvalidParam[] = [];
+    if (!isObject(body)) {
+      invalid.push({ name: 'body', reason: 'Must be a JSON object.' });
+    } else {
+      if (!isImageType(body.type)) {
+        invalid.push({
+          name: 'type',
+          reason: 'Must be image/png, image/jpeg, image/gif, image/webp or image/svg+xml.',
+        });
+      }
+      if (typeof body.content !== 'string') {
+        invalid.push({ name: 'content', reason: 'Must be the image in base64.' });
+      }
+    }
+    if (invalid.length > 0 || !isObject(body)) {
+      return problem(c, 400, 'Invalid request', 'The request has invalid parameters.', invalid);
+    }
+    try {
+      const { sha256, created } = uploadImage(
+        { store, sha256: (content) => createHash('sha256').update(content).digest('hex') },
+        body.type as ImageType,
+        body.content as string,
+      );
+      return c.json({ sha256 }, created ? 201 : 200);
+    } catch (error) {
+      if (!(error instanceof ImageError)) throw error;
+      if (error.kind === 'too-large') {
+        return problem(c, 413, 'Image too large', error.message, [
+          { name: 'content', reason: 'Is larger than 10 MB.' },
+        ]);
+      }
+      return problem(c, 400, 'Invalid request', error.message, [
+        error.kind === 'wrong-type'
+          ? { name: 'type', reason: 'Does not match the content.' }
+          : { name: 'content', reason: error.message },
+      ]);
+    }
+  });
+
+  // An image that a revision of the review names. Any reader of the review
+  // may fetch it, and an image outside the review looks like one that does
+  // not exist, so a reader learns nothing about other reviews.
+  app.get('/api/v1/reviews/:id/images/:sha256', (c) => {
+    if (!reader(c)) return problem(c, 401, 'Sign-in required', 'The request names no user.');
+    const review = store.getReview(c.req.param('id'));
+    if (!review) return reviewNotFound(c);
+    const image = store.reviewImage(review.id, c.req.param('sha256'));
+    if (!image) return problem(c, 404, 'Not found', 'No such image exists.');
+    return c.body(image.content as Uint8Array<ArrayBuffer>, 200, {
+      'Content-Type': image.mediaType,
+      'X-Content-Type-Options': 'nosniff',
+      // An SVG image opened at its own address runs no script and loads nothing.
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      // An address never changes its content, because the hash names it.
+      'Cache-Control': 'private, max-age=31536000, immutable',
+    });
   });
 
   app.get('/api/v1/reviews/:id', (c) => {
@@ -837,7 +915,7 @@ export function parsePublishRequest(
         invalid.push({ name: at, reason: 'Must be an object.' });
         return;
       }
-      const { repository, path, content } = file as Record<string, unknown>;
+      const { repository, path, content, images } = file as Record<string, unknown>;
       let valid = true;
       if (typeof repository !== 'string' || repository.trim() === '') {
         invalid.push({ name: `${at}.repository`, reason: 'Must be a repository name.' });
@@ -854,7 +932,12 @@ export function parsePublishRequest(
         invalid.push({ name: `${at}.content`, reason: 'Must be text.' });
         valid = false;
       }
-      if (!valid) return;
+      const imageMap = parseImageMap(images, `${at}.images`);
+      if ('invalid' in imageMap) {
+        invalid.push(...imageMap.invalid);
+        valid = false;
+      }
+      if (!valid || 'invalid' in imageMap) return;
       const key = JSON.stringify([repository, path]);
       if (seen.has(key)) {
         invalid.push({
@@ -868,6 +951,7 @@ export function parsePublishRequest(
         repository: repository as string,
         path: path as string,
         content: content as string,
+        images: imageMap.images,
       });
     });
   }
@@ -882,6 +966,36 @@ export function parsePublishRequest(
       ...(hints && { anchors: hints }),
     },
   };
+}
+
+/**
+ * Check a publish file's `images`, which maps each image path to an image's
+ * `sha256`, and return the map or the parameters it gets wrong. `at` names
+ * the field in the request. A file without `images` names no image.
+ */
+function parseImageMap(
+  images: unknown,
+  at: string,
+): { images: Map<string, string> } | { invalid: InvalidParam[] } {
+  if (images === undefined) return { images: new Map() };
+  if (!isObject(images)) {
+    return {
+      invalid: [{ name: at, reason: 'Must be an object that maps each image path to its sha256.' }],
+    };
+  }
+  const invalid: InvalidParam[] = [];
+  const map = new Map<string, string>();
+  for (const [path, sha256] of Object.entries(images)) {
+    if (path === '' || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) {
+      invalid.push({
+        name: `${at}.${path}`,
+        reason: 'Must be the lowercase hex sha256 of an uploaded image.',
+      });
+    } else {
+      map.set(path, sha256);
+    }
+  }
+  return invalid.length > 0 ? { invalid } : { images: map };
 }
 
 /** Whether `path` is a path from a repository's root, such as `docs/plan.md`. */

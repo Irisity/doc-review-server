@@ -32,6 +32,11 @@ Each entry names the md-redline code first and this repository's copy second.
   - Its sanitize schema drops `data-comment-ids` from `mark` elements. The web
     client writes that attribute on the highlights it adds, so a document must
     not write its own.
+  - After sanitizing, it lists the images whose `src` names a local file, and
+    it gives each one the address that the `imageUrl` option maps.
+    `renderMarkdownTree` returns that list as `images`, beside the tree and
+    the HTML. `buildProcessor` takes `RenderOptions`, which gains
+    `imageUrl`, in place of md-redline's narrower options type.
 - `src/markdown/pipeline.test.ts` is
   `packages/core/src/markdown/pipeline.test.ts`. The copy has these changes:
   - It drops the tests for comment markers and for `keepLineBreaks`.

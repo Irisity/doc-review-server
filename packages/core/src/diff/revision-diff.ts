@@ -1,4 +1,4 @@
-import type { DiffUnit, RenderedText } from '../format';
+import type { DiffUnit, RenderedText, SourceSpan } from '../format';
 import { computeDiff, type DiffLine } from './line-diff';
 import { diffWords, type Token } from './word-diff';
 
@@ -78,6 +78,11 @@ export interface RemovedUnits {
   before: number;
   /** The run's source in the older revision, which renders on its own. */
   source: string;
+  /**
+   * The run's span in the older revision's source, from its first unit's start
+   * to its last unit's end.
+   */
+  span: SourceSpan;
   /**
    * The start tags of the elements that held the run's first unit, from its
    * `context`, outermost first. The run renders inside them, such as a table
@@ -634,6 +639,7 @@ function removeRuns(
     marks.removedUnits.push({
       before: run.before,
       source: older.source.slice(first.span.start, last.span.end),
+      span: { start: first.span.start, end: last.span.end },
       context: first.context,
       placement: first.context
         ? placeRun(newer, first.context, run.before, followsSibling)

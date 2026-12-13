@@ -11,6 +11,7 @@ import type {
   SourceSpan,
   TracedBlock,
 } from '../format';
+import { localImages } from '../images';
 import { align, type Trace } from '../markdown/align';
 import { HIDDEN_TEXT_TAGS } from '../markdown/rendered-text';
 import { rewriteLocalUrls } from '../markdown/rewriteLocalUrls';
@@ -564,7 +565,8 @@ function annotate(root: Root, units: ReadonlySet<Element>): void {
 /**
  * Render an HTML revision, as the design's rendering of an HTML document
  * describes. Links resolve against `context.path`. Without a path, relative
- * links stay as written.
+ * links stay as written. Local images take their addresses from
+ * `context.imageUrl`.
  */
 export function renderHtmlRevision(source: string, context?: RenderContext): RenderedRevision {
   const processor = unified()
@@ -574,6 +576,7 @@ export function renderHtmlRevision(source: string, context?: RenderContext): Ren
   const { css, fonts } = documentStyles(parsed);
   const tree = processor.runSync(documentTree(parsed, source)) as Root;
   finishSanitizing(tree);
+  const images = localImages(tree, context?.imageUrl);
   const root = tree.children.find(isElement);
   const body = root?.children.find(isElement);
   const elements: Element[] = [];
@@ -582,5 +585,5 @@ export function renderHtmlRevision(source: string, context?: RenderContext): Ren
   const builder = new HtmlTextBuilder(source);
   builder.visit(tree);
   const units = root ? diffUnits(root, elements, builder.ranges, source) : [];
-  return { html: toHtml(tree), rendered: builder.build(), units, css, fonts };
+  return { html: toHtml(tree), rendered: builder.build(), units, css, fonts, images };
 }

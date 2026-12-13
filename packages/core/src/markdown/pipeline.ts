@@ -39,6 +39,7 @@ import { phrasing } from 'hast-util-phrasing';
 import { whitespace } from 'hast-util-whitespace';
 import type { Root, Element, ElementContent, Comment } from 'hast';
 import { rewriteLocalUrls } from './rewriteLocalUrls';
+import { localImages, type ImageAddress } from '../images';
 
 // Allow mark elements (used for comment highlights) and the data-mdr-* attrs
 // that the local-link rewriter emits on <a> tags. Note what is NOT here: a
@@ -483,17 +484,16 @@ function isHiddenComment(value: string, prefixes: readonly string[]): boolean {
 
 const WORD_CHAR = /^[\p{L}\p{N}]$/u;
 
-interface ProcessorOptions {
-  allowFrontmatter?: boolean;
-  renderHtmlComments?: boolean;
-  hiddenCommentPrefixes?: string[];
-}
-
-function buildProcessor(filePath?: string, options: ProcessorOptions = {}) {
+/**
+ * Build the processor for one rendering. It pushes the `src` of each local
+ * image onto `images`, as `localImages` lists them.
+ */
+function buildProcessor(filePath?: string, options: RenderOptions = {}, images: string[] = []) {
   const {
     allowFrontmatter = true,
     renderHtmlComments = false,
     hiddenCommentPrefixes = [],
+    imageUrl,
   } = options;
   const processor = unified().use(remarkParse);
   // Frontmatter is defined as being at offset 0 of the DOCUMENT. A caller
@@ -513,6 +513,11 @@ function buildProcessor(filePath?: string, options: ProcessorOptions = {}) {
       .use(rewriteLocalUrls, { filePath })
       .use(rehypeRenderHtmlComments, { renderHtmlComments, hiddenCommentPrefixes })
       .use(rehypeSanitize, sanitizeSchema)
+      // After sanitizing, so the list holds only the images a reader sees,
+      // and the sanitizer never sees the addresses that imageUrl gives.
+      .use(() => (tree: Root) => {
+        images.push(...localImages(tree, imageUrl));
+      })
       // AFTER rehypeSanitize, for the reason rehypeAnnotateSource's own docstring
       // gives: a document cannot forge data-src-* through raw HTML if the real
       // attributes are written once sanitize has already stripped the fakes.
@@ -533,6 +538,8 @@ export interface RenderOptions {
   renderHtmlComments?: boolean;
   /** Hide comments whose body starts with one of these prefixes. */
   hiddenCommentPrefixes?: string[];
+  /** Gives each local image the address the page loads it from, as `RenderContext` describes. */
+  imageUrl?: ImageAddress;
 }
 
 /** A rendered document, as HTML and as the hast tree the HTML was written from. */
@@ -543,6 +550,8 @@ export interface RenderedMarkdown {
    * sees, and most of them carry their position in the source.
    */
   tree: Root;
+  /** The `src` of every local image, as `RenderedRevision` describes. */
+  images: string[];
 }
 
 /**
@@ -560,9 +569,10 @@ export function renderMarkdownTree(
   filePath?: string,
   options: RenderOptions = {},
 ): RenderedMarkdown {
-  const processor = buildProcessor(filePath, options);
+  const images: string[] = [];
+  const processor = buildProcessor(filePath, options, images);
   const tree = processor.runSync(processor.parse(markdown), markdown);
-  return { html: String(processor.stringify(tree)), tree };
+  return { html: String(processor.stringify(tree)), tree, images };
 }
 
 export function renderMarkdown(

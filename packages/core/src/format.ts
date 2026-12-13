@@ -5,6 +5,8 @@
  * as AsciiDoc, adds a plugin and changes nothing else.
  */
 
+import type { ImageAddress } from './images';
+
 /**
  * The text a reader sees in a rendered revision, with the source characters
  * each rendered character came from.
@@ -71,6 +73,14 @@ export interface RenderContext {
    * attributes of the HTML, never the rendered text.
    */
   path?: string;
+  /**
+   * The address the page loads an image from, given the image's `src` as the
+   * document writes it. An image it gives no address keeps its `src` as
+   * written, and rendering without it leaves every `src` as written. The
+   * address changes only the HTML, never the rendered text. The page keeps
+   * the fragment of the `src`, so an SVG view still applies.
+   */
+  imageUrl?: ImageAddress;
 }
 
 /**
@@ -132,6 +142,12 @@ export interface RenderedRevision {
   css: string;
   /** The addresses of the Google Fonts stylesheets that the document links, in order. */
   fonts: string[];
+  /**
+   * The `src` of every image that names a local file, as the document writes
+   * it, in source order and each once. The tool uploads the files they name,
+   * and `imageUrl` maps them.
+   */
+  images: string[];
 }
 
 export interface FormatPlugin {

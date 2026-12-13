@@ -270,8 +270,8 @@ export const htmlSanitizeSchema: Schema = {
   ],
   strip: STRIPPED_TAGS,
   // A reader's browser must contact no host while it shows a revision, so an
-  // image may hold only a `data:` address or a relative path. A relative path
-  // is one that a later phase rewrites to an image of the review.
+  // image may hold only a `data:` address or a relative path. The page gives
+  // a relative path that names an uploaded image the image's address.
   protocols: {
     ...defaultSchema.protocols,
     src: ['data'],

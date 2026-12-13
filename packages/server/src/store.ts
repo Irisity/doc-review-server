@@ -10,6 +10,7 @@ import type {
   ThreadState,
 } from './comments';
 import type { EventRecord } from './events';
+import type { ImageStore, StoredImage } from './images';
 import type { Checkpoint, ReviewStore } from './reviews';
 import type { User } from './user';
 import type {
@@ -25,7 +26,7 @@ import type {
  * The schema version this code writes. A later release that changes the
  * schema adds a migration that runs when the stored `user_version` is lower.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 // Schema version 1, which every store starts from, with the tables of the
 // design's data model. MIGRATIONS bring it up to SCHEMA_VERSION.
@@ -134,6 +135,21 @@ const MIGRATIONS = [
   // Version 3 marks the agent's replies that plan a change to the document,
   // so the page knows when Update the docs has work to do.
   `ALTER TABLE comments ADD COLUMN planned_change INTEGER NOT NULL DEFAULT 0;`,
+  // Version 4 stores the images that the tool uploads, once each, and the
+  // image that each path of a revision named when the agent published it.
+  `CREATE TABLE images (
+     sha256 TEXT PRIMARY KEY,
+     media_type TEXT NOT NULL,
+     size INTEGER NOT NULL,
+     content BLOB NOT NULL
+   );
+   CREATE TABLE revision_images (
+     revision_id INTEGER NOT NULL REFERENCES revisions (id) ON DELETE CASCADE,
+     path TEXT NOT NULL,
+     sha256 TEXT NOT NULL REFERENCES images (sha256),
+     PRIMARY KEY (revision_id, path)
+   );
+   CREATE INDEX revision_images_by_image ON revision_images (sha256);`,
 ];
 
 export interface RevisionSummary {
@@ -149,6 +165,8 @@ export interface DocumentWithRevisions extends DocumentRecord {
 export interface RevisionRecord extends RevisionSummary {
   content: string;
   sha256: string;
+  /** The image that each path of the revision names, by path as the document writes it. */
+  images: Record<string, string>;
 }
 
 type Row = Record<string, unknown>;
@@ -157,7 +175,7 @@ type Row = Record<string, unknown>;
  * The SQLite store. It is the only code that touches SQLite, so a change to
  * `node:sqlite`'s experimental API changes only this file.
  */
-export class Store implements PublishStore, CommentStore, ReviewStore {
+export class Store implements PublishStore, CommentStore, ReviewStore, ImageStore {
   private readonly db: DatabaseSync;
   /** The reviews that got events in the transaction that runs now. */
   private pendingReviews: Set<string> | null = null;
@@ -329,12 +347,62 @@ export class Store implements PublishStore, CommentStore, ReviewStore {
   }
 
   addRevision(revision: NewRevision): void {
-    this.db
+    const { images, ...row } = revision;
+    const result = this.db
       .prepare(
         `INSERT INTO revisions (document_id, number, content, sha256, publisher, published_at, note)
          VALUES (:documentId, :number, :content, :sha256, :publisher, :publishedAt, :note)`,
       )
-      .run({ ...revision, note: revision.note ?? null });
+      .run({ ...row, note: row.note ?? null });
+    const insert = this.db.prepare(
+      'INSERT INTO revision_images (revision_id, path, sha256) VALUES (?, ?, ?)',
+    );
+    for (const [path, sha256] of images ?? []) insert.run(result.lastInsertRowid, path, sha256);
+  }
+
+  revisionImages(documentId: string, number: number): Map<string, string> {
+    const rows = this.db
+      .prepare(
+        `SELECT ri.path, ri.sha256 FROM revision_images ri
+         JOIN revisions r ON r.id = ri.revision_id
+         WHERE r.document_id = ? AND r.number = ? ORDER BY ri.path`,
+      )
+      .all(documentId, number) as Row[];
+    return new Map(rows.map((row) => [row.path as string, row.sha256 as string]));
+  }
+
+  hasImage(sha256: string): boolean {
+    return this.db.prepare('SELECT 1 FROM images WHERE sha256 = ?').get(sha256) !== undefined;
+  }
+
+  saveImage(image: StoredImage): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT INTO images (sha256, media_type, size, content) VALUES (?, ?, ?, ?)
+         ON CONFLICT (sha256) DO NOTHING`,
+      )
+      .run(image.sha256, image.mediaType, image.content.length, image.content);
+    return Number(result.changes) > 0;
+  }
+
+  reviewImage(reviewId: string, sha256: string): StoredImage | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT i.sha256, i.media_type, i.content FROM images i
+         WHERE i.sha256 = :sha256 AND EXISTS (
+           SELECT 1 FROM revision_images ri
+           JOIN revisions r ON r.id = ri.revision_id
+           JOIN documents d ON d.id = r.document_id
+           WHERE ri.sha256 = :sha256 AND d.review_id = :reviewId)`,
+      )
+      .get({ sha256, reviewId }) as Row | undefined;
+    return (
+      row && {
+        sha256: row.sha256 as string,
+        mediaType: row.media_type as string,
+        content: row.content as Uint8Array,
+      }
+    );
   }
 
   /** The review's documents in the order they were added, each with its revisions, oldest first. */
@@ -363,6 +431,7 @@ export class Store implements PublishStore, CommentStore, ReviewStore {
         ...toRevisionSummary(row),
         content: row.content as string,
         sha256: row.sha256 as string,
+        images: Object.fromEntries(this.revisionImages(documentId, number)),
       }
     );
   }

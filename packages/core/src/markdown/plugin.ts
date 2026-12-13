@@ -20,16 +20,20 @@ export const MARKDOWN_RENDER_OPTIONS: Readonly<RenderOptions> = {
 /**
  * Render a whole markdown revision, and trace its rendered text to the source.
  * Links resolve against `context.path`. Without a path, relative links stay as
- * written.
+ * written. Local images take their addresses from `context.imageUrl`.
  */
 export function renderMarkdownRevision(source: string, context?: RenderContext): RenderedRevision {
-  const { html, tree } = renderMarkdownTree(source, context?.path, MARKDOWN_RENDER_OPTIONS);
+  const { html, tree, images } = renderMarkdownTree(source, context?.path, {
+    ...MARKDOWN_RENDER_OPTIONS,
+    imageUrl: context?.imageUrl,
+  });
   return {
     html,
     rendered: buildRenderedText(tree, source),
     units: markdownDiffUnits(tree, source),
     css: '',
     fonts: [],
+    images,
   };
 }
 

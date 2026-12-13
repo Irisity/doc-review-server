@@ -24,6 +24,10 @@ function fakeServer(options: {
   revisions: number;
   checkpoint?: number;
   threads?: CommentThread[];
+  /** The text of the revisions that differ from CONTENT, by revision number. */
+  content?: Record<number, string>;
+  /** The image that each image path of a revision names, by revision number. */
+  images?: Record<number, Record<string, string>>;
 }) {
   const state = {
     revisions: options.revisions,
@@ -73,7 +77,12 @@ function fakeServer(options: {
     if (url === '/api/v1/reviews/r1/comments') return Response.json({ threads: state.threads });
     const match = /^\/api\/v1\/reviews\/r1\/documents\/plan\/revisions\/(\d+)$/.exec(url);
     const number = Number(match?.[1]);
-    return Response.json({ number, publishedAt: PUBLISHED, content: CONTENT[number] });
+    return Response.json({
+      number,
+      publishedAt: PUBLISHED,
+      content: options.content?.[number] ?? CONTENT[number],
+      images: options.images?.[number] ?? {},
+    });
   });
   return { fetchFn: fetchFn as unknown as typeof fetch, state, writes };
 }
@@ -111,6 +120,26 @@ describe('the diff on the review page', () => {
     const compared = screen.getByRole('group', { name: 'Revisions compared' });
     expect(compared.textContent).toMatch(/^Compare.*Revision 1.*with.*Revision 2/);
     expect(screen.getByText('1 change')).toBeTruthy();
+  });
+
+  it("loads a removed block's image from the older revision's own images", async () => {
+    await openPage(
+      fakeServer({
+        revisions: 2,
+        content: {
+          1: '# Plan\n\n![old chart](chart.png)\n\nKept.\n',
+          2: '# Plan\n\nKept.\n\nMore.\n\n![new chart](chart.png)\n',
+        },
+        images: {
+          1: { 'chart.png': 'a'.repeat(64) },
+          2: { 'chart.png': 'b'.repeat(64) },
+        },
+      }),
+      '/r/r1?document=plan&revision=2&compare=1',
+    );
+
+    const old = await screen.findByRole('img', { name: 'old chart' });
+    expect(old.getAttribute('src')).toBe(`/api/v1/reviews/r1/images/${'a'.repeat(64)}`);
   });
 
   it("starts the diff at the reader's checkpoint", async () => {
