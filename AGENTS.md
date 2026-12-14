@@ -88,6 +88,12 @@ the developer about how something is done here or how they want it done, or a de
 task does not touch. Park it with the `gap-park` skill, tell the developer in one line, and go back
 to the task.
 
+## Define the terms in a question
+
+When you ask the developer a question, define in the question each term that came from your own
+reading, or name the thing it points at, such as a file, a ticket or a function. *Questions to the
+user* in `deps/rnd-workflow/docs/writing.md` gives the full rule.
+
 ## Permissions
 Do freely: read files, search code, run tests.
 Ask first: delete a test; change behavior that `docs/design.md` describes; change the HTTP API,
