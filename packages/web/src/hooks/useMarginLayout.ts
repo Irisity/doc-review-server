@@ -89,12 +89,38 @@ export function useMarginLayout(
   const lastProseHeightRef = useRef<number | null>(null);
   const lastProseWidthRef = useRef<number | null>(null);
 
+  // Reads the height of every card the rail shows, and keeps the old map when
+  // none changed.
+  const readHeights = useCallback(() => {
+    const read = new Map<string, number>();
+    for (const [id, node] of cardNodes.current) read.set(id, node.offsetHeight);
+    setHeights((prev) => {
+      let next: Map<string, number> | null = null;
+      for (const [id, h] of read) {
+        if (prev.get(id) === h) continue;
+        next ??= new Map(prev);
+        next.set(id, h);
+      }
+      return next ?? prev;
+    });
+  }, []);
+
   // Anchor measurement: one pass over painted highlights per trigger (paint
   // tick, card set change, or a late-reflow remeasure tick). Measured against
   // the page, which scrolls together with the highlights, so no scrollTop term
   // is needed.
+  //
+  // The pass reads the cards' heights too. A card can change height in the
+  // same render that opens the form, such as an active card that collapses,
+  // and the ResizeObserver reports that only after the rail has placed the
+  // form. A placement from the old height would scroll the page to the wrong
+  // place.
   useEffect(() => {
     if (!page) return;
+    // The heights and positions come from the DOM that the page painted, so
+    // they can only reach state from an effect that runs after the paint.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    readHeights();
     const next = measureAnchorTopsWithin(page);
     const selectionMark = page.querySelector('[data-selection-mark]');
     if (selectionMark) {
@@ -103,9 +129,6 @@ export function useMarginLayout(
         selectionMark.getBoundingClientRect().top - page.getBoundingClientRect().top,
       );
     }
-    // The positions come from the DOM that the document painted, so they can
-    // only reach state from an effect that runs after the paint.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setAnchorTops((prev) => {
       if (prev.size === next.size) {
         let same = true;
@@ -124,7 +147,7 @@ export function useMarginLayout(
     // the document could not highlight counts too, and its form stacks at the
     // top.
     setNewCommentMeasuredFor(newCommentKey);
-  }, [page, ids, paintTick, remeasureTick, newCommentKey]);
+  }, [page, ids, paintTick, remeasureTick, newCommentKey, readHeights]);
 
   // Diagrams arriving and images loading can shift prose height after the
   // paint signal already fired. Watch the prose column itself and bump a
@@ -173,31 +196,14 @@ export function useMarginLayout(
   }, []);
 
   useEffect(() => {
-    const ro = new ResizeObserver((entries) => {
-      setHeights((prev) => {
-        let changed = false;
-        const next = new Map(prev);
-        for (const entry of entries) {
-          for (const [id, node] of cardNodes.current) {
-            if (node === entry.target) {
-              const h = node.offsetHeight;
-              if (next.get(id) !== h) {
-                next.set(id, h);
-                changed = true;
-              }
-            }
-          }
-        }
-        return changed ? next : prev;
-      });
-    });
+    const ro = new ResizeObserver(readHeights);
     heightObserver.current = ro;
     for (const node of cardNodes.current.values()) ro.observe(node);
     return () => {
       ro.disconnect();
       heightObserver.current = null;
     };
-  }, []);
+  }, [readHeights]);
 
   const { tops, layerHeight, measuredIds } = useMemo(() => {
     const entries: MarginEntry[] = ids.map((id) => ({

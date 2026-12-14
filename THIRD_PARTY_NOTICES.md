@@ -235,8 +235,15 @@ Each entry names the md-redline code first and this repository's copy second.
   - It measures the highlight of the selection being commented on as one more
     card, under `NEW_COMMENT_ID`. It takes a key that names that selection,
     and reports whether the measurement belongs to it.
-  - It turns off one React hooks lint rule on the line that stores the
-    measured positions, which come from the painted DOM.
+  - Its measuring pass rereads every card's height along with the
+    highlights' positions. A card that changed height in the render that
+    opened the form then can't push the form away from its selection.
+    md-redline's read a card's height only when the card registered and when
+    its ResizeObserver reported it.
+  - Its ResizeObserver rereads every card's height, where md-redline's reread
+    only the cards in the observer's report.
+  - It turns off one React hooks lint rule on the line where the measuring
+    pass first stores what it read from the painted DOM.
   - Its comments describe doc-review's page.
 - `src/components/CommentForm.tsx`, `src/components/CommentCard.tsx`,
   `src/components/ThreadCard.tsx` and `src/components/CommentsRail.tsx` are

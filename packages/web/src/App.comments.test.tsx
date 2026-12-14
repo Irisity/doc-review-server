@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { fakeEventStreams } from '../test/fake-event-stream';
 import type { CommentAnchor, CommentEntry, CommentThread, Review } from './lib/api';
 
 // The diagram renderer stands in for Mermaid, as it does in App.test.tsx, and
@@ -762,6 +763,8 @@ describe('comments on the review page', () => {
     select('run the tests');
     await act(async () => {});
     expect(screen.queryByLabelText('New comment')).toBeNull();
+    expect(t1.getAttribute('aria-current')).toBe('true');
+    expect(within(t1).getByText('Body of r1')).toBeTruthy();
 
     fireEvent.click(within(t1).getByRole('button', { name: 'Resolve' }));
     await waitFor(() => expect(server.writes).toHaveLength(1));
@@ -870,6 +873,141 @@ describe('comments on the review page', () => {
         'Half a thought',
       );
     });
+  });
+
+  it('keeps a card open with a reply draft when a selection opens the form for a new comment', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('t1', { anchors: [anchor({ quote: 'Then' })], replies: [comment('r1', AGENT)] }),
+      ],
+    });
+    await openPage(server);
+    const t1 = await openCard(/on "Then"/);
+    fireEvent.click(within(t1).getByRole('button', { name: 'Reply' }));
+    fireEvent.change(within(t1).getByLabelText('Reply'), { target: { value: 'Half a thought' } });
+
+    select('New words');
+    await screen.findByLabelText('New comment');
+    expect(t1.getAttribute('aria-current')).toBeNull();
+    expect(within(t1).getByText('Body of r1')).toBeTruthy();
+    expect((within(t1).getByLabelText('Reply') as HTMLTextAreaElement).value).toBe(
+      'Half a thought',
+    );
+  });
+
+  it('collapses the active card when a selection opens the form for a new comment', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('t1', { anchors: [anchor({ quote: 'Then' })], replies: [comment('r1', AGENT)] }),
+      ],
+    });
+    await openPage(server);
+    const t1 = await openCard(/on "Then"/);
+    expect(within(t1).getByText('Body of r1')).toBeTruthy();
+
+    select('New words');
+    await screen.findByLabelText('New comment');
+    expect(t1.getAttribute('aria-current')).toBeNull();
+    expect(within(t1).queryByText('Body of r1')).toBeNull();
+  });
+
+  it('collapses the active card when a reopened review opens the form for an earlier selection', async () => {
+    const options: Parameters<typeof fakeServer>[0] = {
+      reviewState: 'closed',
+      threads: [
+        thread('t1', { anchors: [anchor({ quote: 'Then' })], replies: [comment('r1', AGENT)] }),
+      ],
+    };
+    const server = fakeServer(options);
+    const events = fakeEventStreams();
+    window.history.replaceState(null, '', '/r/r1');
+    render(<App fetchFn={server.fetchFn} eventSource={events.EventSource} />);
+    await screen.findByRole('article', { name: 'Document' });
+    const t1 = await openCard(/on "Then"/);
+    expect(within(t1).getByText('Body of r1')).toBeTruthy();
+
+    select('New words');
+    await act(async () => {});
+    expect(screen.queryByLabelText('New comment')).toBeNull();
+    expect(t1.getAttribute('aria-current')).toBe('true');
+
+    options.reviewState = 'open';
+    const stream = events.latest();
+    stream.open();
+    stream.send({ v: 1, seq: 1, type: 'review.reopened', review: 'r1' });
+    await screen.findByLabelText('New comment');
+    expect(t1.getAttribute('aria-current')).toBeNull();
+    expect(within(t1).queryByText('Body of r1')).toBeNull();
+  });
+
+  it('scrolls to the form beside the selection, not to where the collapsing card pushed it', async () => {
+    const server = fakeServer({
+      threads: [
+        thread('t1', { anchors: [anchor({ quote: 'Then' })], replies: [comment('r1', AGENT)] }),
+      ],
+    });
+    // jsdom lays nothing out. Thread t1's highlight sits at the top, the
+    // selection's 300px down, and its card is 1000px tall while it is open.
+    // The page learns a card's new height from a ResizeObserver, which reports
+    // here only when the test says so.
+    const observers: { report: ResizeObserverCallback; observed: Set<Element> }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly entry: (typeof observers)[number];
+        constructor(report: ResizeObserverCallback) {
+          this.entry = { report, observed: new Set() };
+          observers.push(this.entry);
+        }
+        observe(element: Element) {
+          this.entry.observed.add(element);
+        }
+        unobserve(element: Element) {
+          this.entry.observed.delete(element);
+        }
+        disconnect() {
+          this.entry.observed.clear();
+        }
+      },
+    );
+    const reportResizes = () =>
+      act(() => {
+        for (const { report, observed } of observers) {
+          const entries = [...observed].map((target) => ({ target }) as ResizeObserverEntry);
+          if (entries.length > 0) report(entries, {} as ResizeObserver);
+        }
+      });
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return new DOMRect(0, this.matches('[data-selection-mark]') ? 300 : 0, 100, 20);
+    });
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.querySelector('[aria-current="true"]') ? 1000 : 50;
+      });
+    const formTops: string[] = [];
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, 'scrollIntoView')
+      .mockImplementation(function (this: Element) {
+        if (this.querySelector('[data-comment-form]'))
+          formTops.push((this as HTMLElement).style.top);
+      });
+    try {
+      await openPage(server);
+      await openCard(/on "Then"/);
+      reportResizes();
+      select('New words');
+      await screen.findByLabelText('New comment');
+      await waitFor(() => expect(formTops).toHaveLength(1));
+      expect(formTops[0]).toBe('300px');
+    } finally {
+      rect.mockRestore();
+      height.mockRestore();
+      scrollIntoView.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('makes a new thread the active one once it is posted', async () => {

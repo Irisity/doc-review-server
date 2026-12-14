@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-10.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-14.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -1026,7 +1026,9 @@ works on beside its text:
   makes a thread active, and so does posting a new thread.
 - The active card sits level with its highlight. The cards above it move up
   as far as that needs, and the cards below it move down. While the form for
-  a new comment is open, the form takes the active card's place.
+  a new comment is open, the form sits level with the selected text, as the
+  active card would. A selection that opens the form ends the active thread,
+  so its card collapses.
 - A card that isn't active shows the first two lines of its quote and the
   first three lines of its first comment. A button on it shows how many
   replies the thread has, or opens the thread when it has none. The card
@@ -1035,7 +1037,8 @@ works on beside its text:
   resolved thread. The reviewer can then resolve a thread without opening
   it, and the click leaves the card collapsed and the page where it is.
 - A card that holds a reply or an edit the reviewer is writing stays open
-  when another thread becomes active.
+  when another thread becomes active, and when a selection opens the form for
+  a new comment.
 - A click on a card whose highlight is out of view scrolls the page. The
   highlight then sits just below the top bar and the header of the card that
   holds the document. A click on a highlight leaves the page where it is.

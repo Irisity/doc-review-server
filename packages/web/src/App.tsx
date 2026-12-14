@@ -410,6 +410,22 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     };
   }, [reloadComments, fetchFn]);
 
+  // The form for a new comment sits level with the selected text, as the
+  // active card would, so the page ends the active thread whenever the form
+  // opens for a selection. That includes a reopened review that opens the form
+  // for a selection made while it was closed. The page ends the thread in the
+  // render that opens the form, not in an effect after it. The card then
+  // collapses before the layout measures the cards and places the form. The
+  // page keys on the selection and on the review being open, and leaves out
+  // the revision in view. That revision drops out while a switched-to revision
+  // loads, so a switch that keeps the unsent comment keeps the active thread too.
+  const formSelection = readOnly ? null : selection;
+  const [lastFormSelection, setLastFormSelection] = useState(formSelection);
+  if (formSelection !== lastFormSelection) {
+    setLastFormSelection(formSelection);
+    if (formSelection) setActiveThreadId(null);
+  }
+
   // A selection belongs to the revision it was made on, which stays its
   // revision when the reader takes the unsent comment to a newer one.
   useEffect(() => {

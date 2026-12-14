@@ -366,6 +366,54 @@ describe('unsent comments across revisions', () => {
       anchor: { quote: 'team reviews' },
     });
   });
+
+  it('keeps the active thread open when the reader opens a newer revision with the comment', async () => {
+    const entry = (id: string): CommentThread => ({
+      id,
+      author: { id: 'u-author', name: 'Ada', kind: 'human' },
+      body: `Body of ${id}`,
+      sentToAgent: false,
+      createdAt: PUBLISHED,
+      updatedAt: PUBLISHED,
+      documentId: 'plan',
+      state: 'open',
+      anchors: [1, 2].map((revision) => ({
+        revision,
+        status: 'placed' as const,
+        quote: 'rollout',
+        prefix: 'The team reviews the ',
+        suffix: '.',
+      })),
+      replies: [
+        {
+          id: 'r1',
+          author: { id: 'u-other', name: 'Olle', kind: 'human' },
+          body: 'Body of r1',
+          sentToAgent: false,
+          createdAt: PUBLISHED,
+          updatedAt: PUBLISHED,
+        },
+      ],
+    });
+    const server = fakeServer({ revisions: 2, threads: [entry('t1')] });
+    await openPage(server, '/r/r1?document=plan&revision=1');
+    select('team reviews');
+    const field = await screen.findByLabelText('New comment');
+    fireEvent.change(field, { target: { value: 'Who on the team?' } });
+    const opened = await screen.findByRole('region', { name: /on "rollout"/ });
+    fireEvent.click(opened);
+    expect(opened.getAttribute('aria-current')).toBe('true');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Show changes' }));
+    await waitFor(() => expect(inserted()).toEqual(['Friday']));
+
+    const card = await screen.findByRole('region', { name: /on "rollout"/ });
+    expect(card.getAttribute('aria-current')).toBe('true');
+    expect(within(card).getByText('Body of r1')).toBeTruthy();
+    expect((screen.getByLabelText('New comment') as HTMLTextAreaElement).value).toBe(
+      'Who on the team?',
+    );
+  });
 });
 
 /** Select `text` inside the article, and release the mouse. */
