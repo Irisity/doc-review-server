@@ -1142,7 +1142,7 @@ output.
 
 | Command | What it does |
 | --- | --- |
-| `publish [--review <id> \| --new] [--title <text>] [--note <text>] [--anchors <file>] <file>...` | Uploads the files as new revisions. It prints the review id and the review's link. With the `local` provider, that link uses the server's local address, which only the author can open. With the `devtunnels` provider, it is the link to share, and `publish` also prints the author's private link, both described under [Sign-in and identity](#sign-in-and-identity). Without `--review`, it continues the review that holds the documents, as described below, and `--new` starts a fresh review. `--title` sets the review's title, as described below. `--anchors` passes the re-anchoring hints described under [Anchoring](#anchoring). |
+| `publish [--review <id> \| --new] [--title <text>] [--note <text>] [--anchors <file>] <file>...` | Uploads the files as new revisions. It prints the review id and the review's link. When it reopens a closed review, the link opens a diff, as described below. With the `local` provider, that link uses the server's local address, which only the author can open. With the `devtunnels` provider, it is the link to share, and `publish` also prints the author's private link, both described under [Sign-in and identity](#sign-in-and-identity). Without `--review`, it continues the review that holds the documents, as described below, and `--new` starts a fresh review. `--title` sets the review's title, as described below. `--anchors` passes the re-anchoring hints described under [Anchoring](#anchoring). |
 | `watch <review>` | Keeps running and prints one line per event the agent acts on, for Claude Code's Monitor tool. The lines use the event format below. |
 | `wait <review> [--after <seq>] [--timeout <seconds>]` | Prints the events the agent acts on that came after the last event the agent handled, one line each in the event format below, and exits. `--after` gives that event's sequence number, and without it the call starts from the saved cursor described below. With no new events it waits up to the timeout, 600 seconds by default, then exits with nothing printed. |
 | `comments <review>` | Lists all threads with their anchors, source line ranges, status and replies, and the sequence number of each comment's latest event. It shows each comment's text on indented lines that start with `\| `, under a label that marks it as reviewer text, so text in a comment cannot pass for the tool's own output. A thread's anchor also shows its original quote when that differs from the current one. `--json` gives each comment's text as `reviewer_text`, and each anchor's lines as a pair of numbers, as the event format does. |
@@ -1206,7 +1206,12 @@ review after the author closed it to tell the agent they're done. The
 agent hears of those threads only when a publish reopens the review.
 Publishing to a closed review reopens it and
 sends a `review.reopened` event. Reviewers keep their checkpoints, so their
-next default diff starts where they stopped.
+next default diff starts where they stopped. The link that such a publish
+prints opens the diff of the first file that got a new revision, from the
+revision before it. The author closed the review and the agent then changed
+it, so the author wants to see that change first. When the publish added
+no revision to a document that already had one, the link opens the review
+as usual.
 
 Deleting a review removes it from the store, so its links stop working.
 It's the way out for a review published by mistake, such as one that holds

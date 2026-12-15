@@ -22,7 +22,8 @@ other image, which will not load.
 
 Without --review, publish continues the newest review that holds any of the
 files, and reopens it if it is closed. Only when no review holds them does it
-create one.
+create one. When publish reopens a review, the link it prints opens the diff
+of the first file that got a new revision, from the revision before it.
 
 Options:
   --review <id>  Publish to this review.
@@ -40,7 +41,7 @@ Options:
   --json         Print the server's answer as one JSON object.
 `;
 
-interface PublishResponse {
+export interface PublishResponse {
   review: {
     id: string;
     title: string;
@@ -137,9 +138,15 @@ export async function publishCommand(args: string[], context: Context): Promise<
     );
   }
   const { review } = response;
-  lines.push(`Review ${review.id}: ${review.url}`);
+  const change = reopenedChange(response);
+  lines.push(`Review ${review.id}: ${change?.link ?? review.url}`);
   if (review.created) lines.push('Created the review.');
   if (review.reopened) lines.push('Reopened the review, which was closed.');
+  if (change) {
+    lines.push(
+      `The link opens the diff of ${change.path} in ${change.repository} from revision ${change.from} to ${change.to}.`,
+    );
+  }
   for (const file of response.files) {
     lines.push(
       file.skipped
@@ -149,6 +156,46 @@ export async function publishCommand(args: string[], context: Context): Promise<
   }
   context.out(`${lines.join('\n')}\n`);
   return 0;
+}
+
+/** The diff that the printed link opens, and the link that opens it. */
+interface LinkedChange {
+  link: string;
+  repository: string;
+  path: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * The diff that the printed link opens after a publish that reopened a
+ * closed review. The diff shows the author what this publish changed, so
+ * they need not turn on the diff themselves. Returns null when the link
+ * opens the review's first document in full.
+ *
+ * - The diff covers the first file that got a new revision above 1, and runs
+ *   from the revision before it.
+ * - A publish that created no such revision gets null, as does one that
+ *   didn't reopen the review.
+ */
+export function reopenedChange(response: PublishResponse): LinkedChange | null {
+  if (!response.review.reopened) return null;
+  const file = response.files.find((candidate) => !candidate.skipped && candidate.revision > 1);
+  if (!file) return null;
+  const from = file.revision - 1;
+  // The page reads these parameters from its address, as `parseAddress` in
+  // packages/web/src/lib/address.ts describes.
+  const link = new URL(response.review.url);
+  link.searchParams.set('document', file.documentId);
+  link.searchParams.set('revision', String(file.revision));
+  link.searchParams.set('compare', String(from));
+  return {
+    link: link.toString(),
+    repository: file.repository,
+    path: file.path,
+    from,
+    to: file.revision,
+  };
 }
 
 /**

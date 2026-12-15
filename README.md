@@ -61,7 +61,7 @@ this repository. Publish a document from inside the repository it belongs to:
 doc-review publish --title "Probe interval plan" docs/plan.md
 ```
 
-The command prints the review's id and its link, which ends with the same id. When no server is
+The command prints the review's id and its link, whose path ends with the same id. When no server is
 running, the command starts one in the background and prints the path of its log. Later
 `doc-review` commands reuse that server.
 
@@ -109,8 +109,10 @@ again.
 | `--help` | Prints the options of `publish`. |
 
 Without `--review`, `publish` continues the newest review that holds any of the files. Publishing
-to a closed review reopens it, with or without `--review`. It skips each file whose content and
-images have not changed since its document's latest revision, ignoring differences in line endings.
+to a closed review reopens it, with or without `--review`. The link that a reopening publish prints
+opens the diff of the first file that got a new revision, from the revision before it. `publish`
+skips each file whose content and images have not changed since its document's latest revision,
+ignoring differences in line endings.
 
 `publish` also uploads the local images that each file names, in a markdown image or an HTML `img`
 element. It resolves each image's path against the file's folder, as a link resolves. It uploads an

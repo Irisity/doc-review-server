@@ -1,6 +1,71 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalImage } from './images';
-import { uploadImages } from './publish';
+import { reopenedChange, uploadImages, type PublishResponse } from './publish';
+
+type File = PublishResponse['files'][number];
+
+function response(reopened: boolean, files: Partial<File>[]): PublishResponse {
+  return {
+    review: {
+      id: 'r_x',
+      title: 'Plan',
+      state: 'open',
+      url: 'http://127.0.0.1:6380/r/r_x',
+      created: false,
+      reopened,
+    },
+    files: files.map((file, index) => ({
+      repository: 'Irisity/example',
+      path: `docs/file${index}.md`,
+      documentId: `d_${index}`,
+      revision: 2,
+      skipped: false,
+      ...file,
+    })),
+  };
+}
+
+describe('reopenedChange', () => {
+  it('links to the diff from the revision before, when the publish reopened the review', () => {
+    const change = reopenedChange(response(true, [{ revision: 4 }]));
+
+    expect(change).toEqual({
+      link: 'http://127.0.0.1:6380/r/r_x?document=d_0&revision=4&compare=3',
+      repository: 'Irisity/example',
+      path: 'docs/file0.md',
+      from: 3,
+      to: 4,
+    });
+  });
+
+  it('gives no diff when the publish did not reopen the review', () => {
+    expect(reopenedChange(response(false, [{ revision: 4 }]))).toBeNull();
+  });
+
+  it('links to the first file that got a revision with one before it', () => {
+    const change = reopenedChange(
+      response(true, [
+        { revision: 3, skipped: true },
+        { revision: 1 },
+        { revision: 5, path: 'docs/changed.md', documentId: 'd_changed' },
+        { revision: 7 },
+      ]),
+    );
+
+    expect(change?.path).toBe('docs/changed.md');
+    expect(change?.link).toBe(
+      'http://127.0.0.1:6380/r/r_x?document=d_changed&revision=5&compare=4',
+    );
+  });
+
+  it('gives no diff when every file was skipped or is new', () => {
+    const change = reopenedChange(
+      response(true, [{ revision: 3, skipped: true }, { revision: 1 }]),
+    );
+
+    expect(change).toBeNull();
+  });
+});
 
 describe('uploadImages', () => {
   it('uploads a file once however many documents and sources name it', async () => {

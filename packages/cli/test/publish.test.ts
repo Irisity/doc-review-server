@@ -146,6 +146,24 @@ describe('doc-review publish', () => {
     expect(again.files[0]).toMatchObject({ revision: 2, skipped: false });
   });
 
+  it('prints a link to the diff of what changed when it reopens a closed review', async () => {
+    const first = await publishJson('docs/plan.md');
+    const closed = await tool('close', first.review.id);
+    expect(closed.code, closed.stderr).toBe(0);
+    write('docs/plan.md', '# Plan, changed\n');
+
+    const output = await tool('publish', 'docs/plan.md');
+
+    expect(output.code, output.stderr).toBe(0);
+    const documentId = first.files[0].documentId;
+    expect(output.stdout).toContain(
+      `Review ${first.review.id}: ${first.review.url}?document=${documentId}&revision=2&compare=1\n`,
+    );
+    expect(output.stdout).toContain(
+      'The link opens the diff of docs/plan.md in Irisity/example from revision 1 to 2.',
+    );
+  });
+
   it('starts a fresh review with --new', async () => {
     const first = await publishJson('docs/plan.md');
 
