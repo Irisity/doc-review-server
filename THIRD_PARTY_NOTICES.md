@@ -7,9 +7,11 @@ Some files in this repository are copied from
 copied file keeps md-redline's copyright and permission notice at its top, and
 keeps it after any change. md-redline's licence follows the list of files.
 
-A new copy comes from that commit too, which is MIT-licensed. Each copied file
-has an entry in the list below that names every change the copy makes. A change
-to a copied file updates its entry.
+This repository copies no new code from md-redline. Each copied file has an
+entry in the list below that names every change the copy makes. A change to a
+copied file adds what it changes to the file's entry. The change's own diff is
+enough to write the entry and to review it, so neither needs md-redline's
+source.
 
 ### Copied files
 
@@ -52,10 +54,12 @@ Each entry names the md-redline code first and this repository's copy second.
 - `flexibleSearch` in `src/components/MarkdownViewer.tsx` is part of
   `packages/core/src/anchoring/find-quote.ts`. The copy has these changes:
   - It returns a `TextRange`.
-  - `findQuote` calls it to collect every match of a quote's words with any
-    whitespace between them, where md-redline's `findMatchRange` takes the
-    first match or the one nearest an offset. `findQuote` then picks the match
-    whose context fits best.
+  - A new function, `flexibleMatches`, calls it again after each match it
+    returns. `flexibleMatches` collects every match of a quote's words with
+    any whitespace between them.
+  - md-redline's `findMatchRange` takes the first match or the one nearest an
+    offset. `findQuote` takes every match from `flexibleMatches`, and it picks
+    the one whose context fits best.
   - The rest of `find-quote.ts` is new code.
 - `src/markdown/rewriteLocalUrls.ts` and its test are
   `packages/core/src/markdown/rewriteLocalUrls.ts` and its test. The copy has
@@ -148,8 +152,8 @@ Each entry names the md-redline code first and this repository's copy second.
   - It gives each heading's button `type="button"`.
   - It drops md-redline's own scroll container, so the outline scrolls with the
     side panel that holds it.
-  - Its empty state no longer grows to fill the panel, and it gets padding of
-    its own.
+  - Its empty state keeps its own height, where md-redline's grows to fill
+    the panel, and it gets padding of its own.
 - `src/lib/selection-resolver.ts` and its test are
   `packages/web/src/lib/selection-resolver.ts` and its test. The copy has
   these changes:
@@ -253,8 +257,8 @@ Each entry names the md-redline code first and this repository's copy second.
   - `CommentForm` drops the selection pill, templates, drafts and quick
     comment. It adds the Send to agent checkbox, which typing `@agent` ticks,
     and the 10 KB limit. It keeps its unposted text in doc-review's own
-    drafts, which `src/lib/drafts.ts` defines, so the text survives a switch
-    to another revision.
+    drafts, so the text survives a switch to another revision. Those drafts
+    are new code in `packages/web/src/lib/drafts.ts`.
   - `CommentCard` drops md-redline's anchor repair, context menu, compact mode
     and resolve modes. It shows a comment's author, time and whether it went
     to the agent, and renders its text as text. It can cut its text to three

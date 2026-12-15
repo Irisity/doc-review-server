@@ -55,8 +55,8 @@ Before adding or changing any HTTP endpoint, read and follow `deps/rnd-workflow/
   `README.md`, in the same change that adds or changes it.
 
 ## Code copied from md-redline
-Before you copy code from md-redline or change a copied file, read and follow the md-redline
-section of `THIRD_PARTY_NOTICES.md`.
+This repository copies no new code from md-redline. Before you change a file copied from it, read
+and follow the md-redline section of `THIRD_PARTY_NOTICES.md`.
 
 ## Test corpus
 The corpus tests read real documents from other Irisity repositories, which have their own access
