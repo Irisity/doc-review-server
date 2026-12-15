@@ -63,9 +63,10 @@ test('the agent answers comments as they arrive, updates on request, and stops a
   const annaThread = anna.getByRole('region', { name: 'Comment by anna on "thirty"' });
   await expect(annaThread).toContainText('I will make it sixty seconds.');
   await expect(annaThread).not.toContainText('writing a reply');
-  await expect(author.getByRole('region', { name: 'Comment by anna on "thirty"' })).toContainText(
-    'I will make it sixty seconds.',
-  );
+  // The author's card stays collapsed, so its count shows the reply arrived.
+  const authorThread = author.getByRole('region', { name: 'Comment by anna on "thirty"' });
+  await authorThread.getByRole('button', { name: 'Show 1 reply' }).click();
+  await expect(authorThread).toContainText('I will make it sixty seconds.');
 
   // Only the author sees Update the docs, and a click reaches the agent.
   await expect(anna.getByRole('button', { name: 'Update the docs' })).toHaveCount(0);

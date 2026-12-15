@@ -98,6 +98,9 @@ test('comments follow their text through a new revision, and the agent answers t
   await bo.goto(reviewPath);
   const boThread = bo.getByRole('region', { name: 'Comment by anna on "thirty"' });
   await expect(boThread).toContainText('Why so often?');
+  // A card shows its forms and actions only once it is open.
+  await boThread.getByRole('button', { name: 'Open the thread' }).click();
+  await expect(boThread.getByRole('button', { name: 'Reply' })).toBeVisible();
   await expect(boThread.getByRole('button', { name: 'Edit' })).toHaveCount(0);
   await boThread.getByRole('button', { name: 'Reply' }).click();
   await expect(boThread.getByLabel('Send to agent')).not.toBeChecked();
@@ -125,6 +128,7 @@ test('comments follow their text through a new revision, and the agent answers t
   await expect(documentOf(anna)).toContainText('This plan covers the probe.');
   await expect(documentOf(anna).locator('mark[data-comment-ids]')).toHaveText(['sixty', 'Results']);
   const moved = anna.getByRole('region', { name: 'Comment by anna on "sixty"' });
+  await moved.getByRole('button', { name: 'Show 2 replies' }).click();
   await expect(moved).toContainText('Moved');
   await expect(moved).toContainText('Originally on: thirty');
   await expect(moved).toContainText('It matches the old service.');
