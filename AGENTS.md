@@ -19,6 +19,13 @@ change. The third links the shared skills into `.claude/` and `.agents/`, and th
 into `.claude/`. If the first command fails and the folder stays empty, say so before you continue
 without the guides.
 
+## Always-on rules
+
+`deps/rnd-workflow/docs/always-on-rules.md` is part of these instructions, with the same authority
+as this file. Read it at the start of every session, right after the commands above, unless a
+session-start hook already put its text in your context. Follow every rule in it in every reply, up
+to and including your final one.
+
 ## Reading referenced docs
 When a section points you to a doc for the task you are about to do, read it before you act.
 
@@ -79,14 +86,6 @@ it, say so, and do not call the change done.
   `deps/rnd-workflow/docs/branching-strategy.md`.
 - Before reviewing a PR or addressing review feedback, read and follow
   `deps/rnd-workflow/docs/review-guidelines.md`.
-
-## Park gaps outside the task
-
-When you meet a gap outside the current task, do not fix it and do not investigate it, even when the
-task has no ticket. A gap is a guide, skill or `AGENTS.md` rule that misled you, a correction from
-the developer about how something is done here or how they want it done, or a defect in code the
-task does not touch. Park it with the `gap-park` skill, tell the developer in one line, and go back
-to the task.
 
 ## Permissions
 Do freely: read files, search code, run tests.
