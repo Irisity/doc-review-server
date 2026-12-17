@@ -154,7 +154,8 @@ These commands watch a review and work with its comments:
 | `doc-review close [--json] <review \| file>` | Closes the review. A running `watch` then exits. |
 
 Each command that takes a review also takes one of the review's files in its place, and then uses
-your newest review that holds the file. With `--json`, `comments`, `reply`, `resolve` and `close`
+your newest review that holds the file. The file need not exist in your checkout, so you can name a
+review's file after a switch to a branch that lacks it. With `--json`, `comments`, `reply`, `resolve` and `close`
 print one JSON object. Each command's `--help` lists its options.
 
 `watch` and `wait` share a cursor for each review, the sequence number of the last event known to

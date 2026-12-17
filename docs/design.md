@@ -1282,7 +1282,9 @@ A new session may not know the review's id, and publishing to learn it
 would publish edits the author hasn't approved. Every command that takes a
 review id therefore also accepts one of the review's files in its place. It
 picks the newest review that holds the file, as `publish` does, so the agent
-can resume with `doc-review watch docs/plan.md`. Only `publish` reopens a
+can resume with `doc-review watch docs/plan.md`. The file need not exist in
+the checkout. An agent on another branch can therefore still read the
+threads of a review whose file that branch lacks. Only `publish` reopens a
 closed review.
 
 Closing a review leaves its outstanding work in place. When a later publish

@@ -12,7 +12,7 @@ to it reopens it. A running watch on the review prints review.closed and
 exits. Closing a closed review changes nothing.
 
 In place of the review's id, you can name one of its files. The command then
-uses your newest review that holds the file.
+uses your newest review that holds the file, even when the checkout lacks it.
 
 Options:
   --json  Print the server's answer as one JSON object.

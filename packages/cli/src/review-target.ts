@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { REQUEST_TIMEOUT_MS, type ApiClient } from './client';
 import { CliError } from './errors';
-import { readDocument } from './publish';
+import { nameDocument, resolveLinks, type DocumentName } from './naming';
 
 /**
  * Whether the command line's `target` names a review by its id, which starts
@@ -13,15 +13,23 @@ function namesReviewId(target: string, cwd: string): boolean {
 }
 
 /**
- * Read what the command line's `target` names, before the command connects,
- * so a mistyped file name fails fast. Pass the result to `reviewIdOf`.
+ * Read what the command line's `target` names: a review id, or a file's
+ * repository and path. Pass the result to `reviewIdOf`.
+ *
+ * The file need not exist, so a command can name a review's file that the
+ * checkout does not hold, such as after a switch to another branch.
  */
 export function readTarget(
   target: string,
   cwd: string,
-): { reviewId: string } | { document: { repository: string; path: string }; argument: string } {
+): { reviewId: string } | { document: DocumentName; argument: string } {
   if (namesReviewId(target, cwd)) return { reviewId: target };
-  return { document: readDocument(resolve(cwd, target), target), argument: target };
+  const path = resolveLinks(resolve(cwd, target));
+  if (existsSync(path) && statSync(path).isDirectory()) {
+    throw new CliError(`${target} is a folder. Name one review, or one of its files.`);
+  }
+  const { repository, path: documentPath } = nameDocument(path);
+  return { document: { repository, path: documentPath }, argument: target };
 }
 
 /** The review id that a target names: the id itself, or the caller's newest review that holds the file. */
