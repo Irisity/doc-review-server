@@ -256,9 +256,11 @@ Each entry names the md-redline code first and this repository's copy second.
   rest is new code for doc-review's comments:
   - `CommentForm` drops the selection pill, templates, drafts and quick
     comment. It adds the Send to agent checkbox, which typing `@agent` ticks,
-    and the 10 KB limit. It keeps its unposted text in doc-review's own
-    drafts, so the text survives a switch to another revision. Those drafts
-    are new code in `packages/web/src/lib/drafts.ts`.
+    and the 10 KB limit. The checkbox also ticks when its default turns true
+    while the form is open, unless the reader set it by hand. It keeps its
+    unposted text in doc-review's own drafts, so the text survives a switch to
+    another revision. Those drafts are new code in
+    `packages/web/src/lib/drafts.ts`.
   - `CommentCard` drops md-redline's anchor repair, context menu, compact mode
     and resolve modes. It shows a comment's author, time and whether it went
     to the agent, and renders its text as text. It can cut its text to three

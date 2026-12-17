@@ -38,7 +38,9 @@ interface Props {
   initialText?: string;
   /**
    * Where the Send to agent checkbox starts, or undefined for a form without
-   * one, such as an edit.
+   * one, such as an edit. When it turns true while the form is open, the box
+   * ticks, unless the reader has already ticked or unticked it by hand. The
+   * box never unticks by itself.
    */
   initialSendToAgent?: boolean;
   /** Rejects with an error whose message the form shows; the text stays. */
@@ -73,9 +75,25 @@ export function CommentForm({
   const drafts = useContext(DraftsContext);
   const [restored] = useState(() => (draftKey ? drafts.get(draftKey) : undefined));
   const [text, setText] = useState(restored?.text ?? initialText);
+  // Whether the reader has set the box by hand, so the page leaves it alone.
+  const [chosen, setChosen] = useState(restored?.chosen ?? false);
+  // A box that the reader never set can be unticked only because its default
+  // was false. A restored draft whose default has turned true since then
+  // ticks, as an open form does below.
   const [sendToAgent, setSendToAgent] = useState(
-    restored?.sendToAgent ?? initialSendToAgent ?? false,
+    restored
+      ? restored.sendToAgent || (!restored.chosen && initialSendToAgent === true)
+      : (initialSendToAgent ?? false),
   );
+  // The agent's message can arrive while the form is open, such as when the
+  // reader starts a reply while the agent writes its own. The reply then
+  // directly follows the agent's message, so the box ticks as it would have
+  // started. React's pattern for a prop change sets the state during render.
+  const [seenDefault, setSeenDefault] = useState(initialSendToAgent);
+  if (initialSendToAgent !== seenDefault) {
+    setSeenDefault(initialSendToAgent);
+    if (initialSendToAgent === true && !chosen) setSendToAgent(true);
+  }
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const fieldId = useId();
@@ -92,9 +110,10 @@ export function CommentForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const keepDraft = (next: { text: string; sendToAgent: boolean }) => {
-    if (draftKey) drafts.set(draftKey, next);
+  const keepDraft = (next: { text: string; sendToAgent: boolean; chosen?: boolean }) => {
+    if (draftKey) drafts.set(draftKey, { chosen, ...next });
   };
+
   const dropDraft = () => {
     if (draftKey) drafts.delete(draftKey);
   };
@@ -179,7 +198,8 @@ export function CommentForm({
               checked={sendToAgent}
               onChange={(e) => {
                 setSendToAgent(e.target.checked);
-                keepDraft({ text, sendToAgent: e.target.checked });
+                setChosen(true);
+                keepDraft({ text, sendToAgent: e.target.checked, chosen: true });
               }}
               className="w-4 h-4 m-0 accent-primary"
             />

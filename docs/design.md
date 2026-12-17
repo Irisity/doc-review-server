@@ -1301,6 +1301,10 @@ which the reviewer sees before posting:
 - It starts ticked on a reply that directly follows the agent's message in
   the thread.
 - It starts unticked on every other reply.
+- It ticks when the agent's message arrives while the reviewer's reply form
+  is open, because the reply now directly follows that message. It stays as
+  it is when the reviewer has already ticked or unticked it by hand.
+- It never unticks by itself.
 - Typing `@agent` in the text ticks it.
 
 The agent answers each comment sent to it once. It answers a second time

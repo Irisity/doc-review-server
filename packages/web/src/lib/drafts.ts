@@ -4,6 +4,8 @@ import { createContext } from 'react';
 export interface Draft {
   text: string;
   sendToAgent: boolean;
+  /** Whether the reader set Send to agent by hand, so the page leaves it alone. */
+  chosen?: boolean;
 }
 
 /**
