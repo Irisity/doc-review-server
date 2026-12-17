@@ -92,7 +92,7 @@ function fakeServer(options: { me?: Me; answerWrite?: (url: string) => Response 
       reads.comments += 1;
       return Response.json({ threads: state.threads });
     }
-    const match = /^\/api\/v1\/reviews\/r1\/documents\/plan\/revisions\/(\d+)$/.exec(url);
+    const match = /^\/api\/v1\/reviews\/r1\/documents\/[^/]+\/revisions\/(\d+)$/.exec(url);
     const number = Number(match?.[1]);
     return Response.json({ number, publishedAt: '', content: CONTENT[number] });
   });
@@ -249,6 +249,31 @@ describe("the author's actions on the review page", () => {
     stream.send({ v: 1, seq: 7, type: 'revision.published', review: 'r1' });
 
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  });
+
+  it('keeps the update notice while the author opens another document', async () => {
+    const server = fakeServer({ answerWrite: () => new Response(null, { status: 202 }) });
+    server.state.review = review({
+      documents: [
+        ...review().documents,
+        {
+          id: 'notes',
+          repository: 'org/server',
+          path: 'notes.md',
+          revisions: [{ number: 1, publishedAt: '2026-12-02T09:06:00Z' }],
+        },
+      ],
+    });
+    server.state.threads = [plannedThread('t1')];
+    await openPage(server);
+    fireEvent.click(await enabledUpdateButton());
+    await screen.findByRole('status');
+
+    const list = screen.getByRole('navigation', { name: 'Documents in this review' });
+    fireEvent.click(within(list).getByRole('button', { name: /notes\.md/ }));
+    await waitFor(() => expect(window.location.search).toContain('document=notes'));
+
+    expect(screen.getByRole('status').textContent).toContain('The agent will update');
   });
 
   it('keeps Update the docs off until a reply of the agent plans a change', async () => {

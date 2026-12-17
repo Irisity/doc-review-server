@@ -100,6 +100,10 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
   const [selectionRevision, setSelectionRevision] = useState<number | undefined>(undefined);
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // The review whose author asked for an update that no new revision has
+  // answered yet. Its notice stays while the reader moves between the
+  // review's documents, so the reader can tell that the agent still works.
+  const [updateRequestedFor, setUpdateRequestedFor] = useState<string | null>(null);
   const [headings, setHeadings] = useState<TocHeading[]>([]);
   const [panelOpen, setPanelOpen] = useState(true);
   const display = useDisplaySettings();
@@ -229,6 +233,12 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
     await loadReview(reviewId);
   }, [reviewId, loadReview]);
 
+  const onUpdateRequested = useCallback(async () => {
+    if (!reviewId) return;
+    setUpdateRequestedFor(reviewId);
+    await reloadReview();
+  }, [reviewId, reloadReview]);
+
   useEffect(() => {
     reviewInView.current = reviewId;
     if (!reviewId) return;
@@ -238,9 +248,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
 
   const onLiveChange = useCallback(
     (reload: Reload) => {
-      if (reload.newRevision) {
-        setNotice((shown) => (shown === UPDATE_REQUESTED_NOTICE ? null : shown));
-      }
+      if (reload.newRevision) setUpdateRequestedFor(null);
       if (reload.review) void reloadReview();
       if (reload.comments) void reloadComments();
     },
@@ -758,7 +766,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                     fetchFn={fetchFn}
                     onNotice={setNotice}
                     onClosed={() => void reloadReview()}
-                    onRequested={reloadReview}
+                    onRequested={onUpdateRequested}
                     plannedChanges={
                       comments?.state === 'ready'
                         ? plannedChanges(comments.value, documents, review.value.updateRequestedAt)
@@ -774,21 +782,13 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                 or change comments.
               </p>
             )}
-            {notice && (
-              <div
-                role="status"
-                className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-2 bg-notice-bg border-t border-notice-line text-notice-ink"
-              >
-                <span>{notice}</span>
-                <button
-                  type="button"
-                  className="font-semibold underline"
-                  onClick={() => setNotice(null)}
-                >
-                  Dismiss
-                </button>
-              </div>
+            {updateRequestedFor === reviewId && (
+              <NoticeBar
+                message={UPDATE_REQUESTED_NOTICE}
+                onDismiss={() => setUpdateRequestedFor(null)}
+              />
             )}
+            {notice && <NoticeBar message={notice} onDismiss={() => setNotice(null)} />}
           </header>
 
           <div className="flex items-start">
@@ -1134,6 +1134,21 @@ function previousChange(target: ScrollTarget | null, count: number): number {
 function nextChange(target: ScrollTarget | null, count: number): number {
   const current = target?.change;
   return current === undefined ? 0 : (current + 1) % count;
+}
+
+/** A message in the top bar's notice bar, which the reader can dismiss. */
+function NoticeBar({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-2 bg-notice-bg border-t border-notice-line text-notice-ink"
+    >
+      <span>{message}</span>
+      <button type="button" className="font-semibold underline" onClick={onDismiss}>
+        Dismiss
+      </button>
+    </div>
+  );
 }
 
 function PageMessage({

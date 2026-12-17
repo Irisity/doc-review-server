@@ -7,13 +7,14 @@ interface Props {
   /** An open review. The server refuses an update of a closed one. */
   reviewId: string;
   fetchFn: typeof fetch;
-  /** Shows a message about how a request went, in the page's notice bar. */
+  /** Shows a message about a request that failed, in the page's notice bar. */
   onNotice: (message: string) => void;
   /** Runs once the server has closed the review, so the page can read it again. */
   onClosed: () => void;
   /**
-   * Runs once the server has taken an update request, so the page can read
-   * the request's time. The button stays off until the promise settles.
+   * Runs once the server has taken an update request, so the page can show
+   * UPDATE_REQUESTED_NOTICE and read the request's time. The button stays
+   * off until the promise settles.
    */
   onRequested: () => Promise<void>;
   /**
@@ -30,8 +31,9 @@ interface Props {
  * author, because the server refuses them from anyone else.
  */
 /**
- * The notice after a successful Update the docs. The page drops it once the
- * agent's first new revision arrives.
+ * The notice after a successful Update the docs. The page keeps it while the
+ * reader moves between the review's documents, and drops it once the agent's
+ * first new revision arrives.
  */
 export const UPDATE_REQUESTED_NOTICE =
   'The agent will update the documents and publish each one it changes.';
@@ -52,7 +54,6 @@ export function OwnerActions({
     setUpdating(true);
     try {
       await requestUpdate(reviewId, fetchFn);
-      onNotice(UPDATE_REQUESTED_NOTICE);
       await onRequested();
     } catch (error) {
       onNotice(`The update request failed. ${reason(error)}`);

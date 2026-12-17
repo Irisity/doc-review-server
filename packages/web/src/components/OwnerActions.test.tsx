@@ -83,11 +83,11 @@ describe('Update the docs', () => {
     expect(button.disabled).toBe(false);
   });
 
-  it('asks for an update with a JSON body, and says the agent will update the documents', async () => {
+  it('asks for an update with a JSON body, and tells the page once the server took it', async () => {
     const server = fakeServer(() => new Response(null, { status: 202 }));
-    const { onNotice } = show(server);
+    const { onNotice, onRequested } = show(server);
     fireEvent.click(screen.getByRole('button', { name: 'Update the docs' }));
-    await waitFor(() => expect(onNotice).toHaveBeenCalled());
+    await waitFor(() => expect(onRequested).toHaveBeenCalledTimes(1));
     expect(server.sent).toEqual([
       {
         method: 'POST',
@@ -96,9 +96,7 @@ describe('Update the docs', () => {
         body: {},
       },
     ]);
-    expect(onNotice).toHaveBeenCalledWith(
-      'The agent will update the documents and publish each one it changes.',
-    );
+    expect(onNotice).not.toHaveBeenCalled();
   });
 
   it("shows the server's reason when the request fails", async () => {
