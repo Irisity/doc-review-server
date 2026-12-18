@@ -206,6 +206,19 @@ describe('the diff on the review page', () => {
     scrollIntoView.mockRestore();
   });
 
+  it('offers a step to the change when the diff has only one', async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    await openPage(fakeServer({ revisions: 2 }), '/r/r1?document=plan&revision=2&compare=1');
+    await waitFor(() => expect(screen.getByText('1 change')).toBeTruthy());
+    scrollIntoView.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next change' }));
+
+    const target = article().querySelector(`[data-diff-change="0"]`);
+    expect(scrollIntoView.mock.contexts).toContain(target);
+    scrollIntoView.mockRestore();
+  });
+
   it('keeps the switch off for a document with one revision', async () => {
     await openPage(fakeServer({ revisions: 1 }));
 
@@ -340,6 +353,89 @@ describe('the banner about newer revisions', () => {
 
     await waitFor(() => expect(banner()).toBeNull());
     expect(screen.getByText('Reviewed')).toBeTruthy();
+  });
+});
+
+describe("the reader's place across revisions", () => {
+  /**
+   * Lays out each block of the document at one pixel per character of its
+   * source position, 10 pixels tall, below sticky bars with no height. The
+   * page starts scrolled down by \`start\` pixels, and its scrolls move it.
+   */
+  function layOut(start: number) {
+    let scrolled = start;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const position = this.getAttribute('data-src-start');
+      if (position === null) return new DOMRect();
+      return new DOMRect(0, Number(position) - scrolled, 100, 10);
+    });
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation((options) => {
+      scrolled += (options as ScrollToOptions).top ?? 0;
+    });
+    return () => {
+      rect.mockRestore();
+      scrollBy.mockRestore();
+    };
+  }
+
+  const paragraph = (text: string) =>
+    Array.from(article().querySelectorAll('p')).find((p) => p.textContent?.includes(text));
+
+  it('opens the latest revision at the paragraph the reader was reading', async () => {
+    const newer =
+      '# Plan\n\nA new opening note.\n\nWe ship on Monday.\n\nThe team reviews the rollout.\n';
+    await openPage(
+      fakeServer({ revisions: 2, checkpoint: 1, content: { 2: newer } }),
+      '/r/r1?document=plan&revision=1',
+    );
+    // The bars cut the paragraph "We ship on Monday.", 3 pixels below its top.
+    const restore = layOut(CONTENT[1].indexOf('We ship') + 3);
+    try {
+      fireEvent.click(within(banner()!).getByRole('button', { name: 'Open revision 2' }));
+
+      await waitFor(() => expect(article().textContent).toContain('A new opening note.'));
+      await waitFor(() => expect(paragraph('We ship')?.getBoundingClientRect().top).toBe(-3));
+    } finally {
+      restore();
+    }
+  });
+
+  it('steps down from where the reader is reading, past a change above it', async () => {
+    await openPage(fakeServer({ revisions: 3 }), '/r/r1?document=plan&revision=3&compare=1');
+    await waitFor(() => expect(screen.getByText('2 changes')).toBeTruthy());
+    // The reader reads "The team reviews the rollout.", below change 0 ("Friday")
+    // and above change 1 ("A new closing note.").
+    const restore = layOut(CONTENT[3].indexOf('The team') + 2);
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Next change' }));
+
+      const below = article().querySelector('[data-diff-change="1"]');
+      expect(scrollIntoView.mock.contexts).toEqual([below]);
+    } finally {
+      restore();
+      scrollIntoView.mockRestore();
+    }
+  });
+
+  it("turns the diff on at the reader's place, not at the first change", async () => {
+    await openPage(fakeServer({ revisions: 3, checkpoint: 1 }), '/r/r1?document=plan&revision=3');
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    // The bars cut the paragraph "The team reviews the rollout.", below the first change.
+    const restore = layOut(CONTENT[3].indexOf('The team') + 2);
+    try {
+      fireEvent.click(diffSwitch());
+
+      await waitFor(() => expect(inserted()).toEqual(['Friday']));
+      const firstChange = article().querySelector('[data-diff-change="0"]');
+      expect(scrollIntoView.mock.contexts).not.toContain(firstChange);
+      expect(paragraph('The team')?.getBoundingClientRect().top).toBe(-2);
+    } finally {
+      restore();
+      scrollIntoView.mockRestore();
+    }
   });
 });
 

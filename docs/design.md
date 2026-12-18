@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-14.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-18.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -971,6 +971,11 @@ These rules decide what a reviewer sees:
 - The diff says how many changes it found, and buttons step to the previous
   and next change. Two revisions with the same rendered text show no marks,
   and the page says they read the same.
+- A step starts from where the reader is reading. The next change is the
+  first one below the top of the view, and the previous change is the last
+  one above it. While the change that the last step went to is still in
+  view, a step goes to the change after or before it. Steps wrap around at
+  either end of the diff.
 - In the diff, a reviewer comments on the newer revision's text as in the
   full document. A selection that takes in removed text can't start a
   comment, because a comment quotes one revision's text.
@@ -1005,6 +1010,12 @@ These rules decide what a reviewer sees:
   to load it, and unsent comment drafts survive the switch. A new comment
   started before the switch still belongs to the revision it was started
   on.
+- A switch to another revision of the document in view, or to a diff of
+  it, keeps the reader's place. The page finds the block at the top of the
+  view, such as a paragraph, a table or a list item, in the other revision.
+  It shows that block at the same height below the card's header. When the
+  other revision changed or removed the block, the page shows the text that
+  took its place.
 - The reviewer can dismiss the banner. It comes back when another revision
   arrives or the checkpoint moves.
 - A reviewer who is looking at a diff when a new revision arrives keeps that

@@ -23,6 +23,7 @@ import {
 } from '../lib/diff-marks';
 import { assignHeadingIds, uniqueSlugs } from '../lib/heading-slugs';
 import { lineStartOffset } from '../lib/render-revision';
+import { scrollToPlace, stickyBarsHeight, type ReadingPlace } from '../lib/reading-place';
 import { DIFF_REMOVED_ATTRIBUTE } from '../lib/visible-text';
 import type { TocHeading } from './TableOfContents';
 
@@ -34,6 +35,8 @@ export interface ScrollTarget {
   line?: number;
   /** A change of the diff in view, counted from 0. */
   change?: number;
+  /** The reader's place in another view of the same document, which the page keeps. */
+  place?: ReadingPlace;
 }
 
 /** A click on a link to a file in the same repository. */
@@ -215,12 +218,7 @@ export const DocumentView = memo(function DocumentView({
     // A diagram replaces a code block of another height, so the target the
     // page scrolled to moves. When the diagrams arrive, scroll to it again,
     // unless the reader has scrolled since.
-    if (!htmlChanged && scrolledTo.current) {
-      findTarget(container, source, scrolledTo.current)?.scrollIntoView?.({
-        block: 'start',
-        behavior: scrollBehavior(scrolledTo.current),
-      });
-    }
+    if (!htmlChanged && scrolledTo.current) scrollToTarget(container, source, scrolledTo.current);
   }, [
     html,
     source,
@@ -273,9 +271,7 @@ export const DocumentView = memo(function DocumentView({
     const htmlChanged = scrolledHtml.current !== html;
     scrolledHtml.current = html;
     if (!htmlChanged && !scrollTarget) return;
-    const target = scrollTarget && findTarget(container, source, scrollTarget);
-    if (target) {
-      target.scrollIntoView?.({ block: 'start', behavior: scrollBehavior(scrollTarget) });
+    if (scrollTarget && scrollToTarget(container, source, scrollTarget)) {
       scrolledTo.current = scrollTarget;
     } else if (htmlChanged) {
       window.scrollTo?.({ top: 0 });
@@ -349,6 +345,17 @@ function keepPageAttributes(from: Element, to: Element): void {
     const value = from.getAttribute(name);
     if (value !== null) to.setAttribute(name, value);
   }
+}
+
+/**
+ * Scrolls to a target in the shown revision. Returns false, and scrolls
+ * nothing, when the revision has no such target.
+ */
+function scrollToTarget(container: HTMLElement, source: string, target: ScrollTarget): boolean {
+  if (target.place) return scrollToPlace(container, source, target.place, stickyBarsHeight());
+  const element = findTarget(container, source, target);
+  element?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior(target) });
+  return element !== null;
 }
 
 /** The element a scroll target names in the shown revision, or null. */

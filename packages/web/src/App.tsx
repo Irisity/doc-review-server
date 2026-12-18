@@ -56,6 +56,8 @@ import {
 import { findDocument, readingOrder, splitPath } from './lib/documents';
 import { DraftsContext, type Drafts } from './lib/drafts';
 import { AgentProgressContext, type AgentProgress } from './lib/agent-progress';
+import { changeTops, stepChange } from './lib/change-steps';
+import { readingPlace, stickyBarsHeight } from './lib/reading-place';
 import { pageDiff, renderRevision } from './lib/render-revision';
 import type { Reload } from './lib/review-events';
 
@@ -621,7 +623,15 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
   const reading = number ?? 1;
   const now = new Date();
   const documentId = document.id;
-  const show = (view: { revision: number; compare?: number }, target: ScrollTarget | null) =>
+  // Another revision or diff of the document in view opens at the reader's place.
+  const keepPlace = (): ScrollTarget | null => {
+    const place =
+      articleRef.current && shownRevision
+        ? readingPlace(articleRef.current, shownRevision.content, stickyBarsHeight())
+        : null;
+    return place && { place };
+  };
+  const show = (view: { revision: number; compare?: number }) =>
     navigate(
       {
         reviewId: address.reviewId,
@@ -629,14 +639,13 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
         revision: view.revision,
         ...(view.compare !== undefined && { compare: view.compare }),
       },
-      target,
+      keepPlace(),
       true,
     );
-  const showComparison = (next: Comparison) =>
-    show({ revision: next.to, compare: next.from }, { change: 0 });
+  const showComparison = (next: Comparison) => show({ revision: next.to, compare: next.from });
   const toggleDiff = () => {
     if (comparison) {
-      show({ revision: comparison.to }, null);
+      show({ revision: comparison.to });
       return;
     }
     const next = defaultComparison(document, reading);
@@ -652,7 +661,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
           seen[documentId],
         );
   const onBannerAction = (action: BannerAction) => {
-    if (action.kind === 'open-latest') show({ revision: action.revision }, null);
+    if (action.kind === 'open-latest') show({ revision: action.revision });
     else showComparison(action.comparison);
   };
   const markRevision = async (revision: number) => {
@@ -670,6 +679,19 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
       throw new Error("Some threads weren't resolved. Try again.");
   };
   const changeCount = diff?.diff.changes ?? 0;
+  // A step starts from the last step's change while it is in view, and
+  // otherwise from where the reader is reading.
+  const stepToChange = (direction: 1 | -1) => {
+    const container = articleRef.current;
+    if (!container) return;
+    const start = {
+      tops: changeTops(container, changeCount),
+      line: stickyBarsHeight(),
+      bottom: window.innerHeight,
+      last: scrollTarget?.change,
+    };
+    setScrollTarget({ change: stepChange(start, changeCount, direction) });
+  };
   // The rail is empty when it has no thread to show and no comment being written.
   const railEmpty =
     comments?.state !== 'failed' && onRevision.anchored.length === 0 && !(commenting && selection);
@@ -917,7 +939,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                           reading={reading}
                           comparison={comparison}
                           now={now}
-                          onRead={(picked) => show({ revision: picked }, null)}
+                          onRead={(picked) => show({ revision: picked })}
                           onCompare={showComparison}
                         />
                         {comparison && diff && (
@@ -927,16 +949,12 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                                 ? `Revisions ${comparison.from} and ${comparison.to} read the same.`
                                 : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
                             </span>
-                            {changeCount > 1 && (
+                            {changeCount > 0 && (
                               <>
                                 <button
                                   type="button"
                                   aria-label="Previous change"
-                                  onClick={() =>
-                                    setScrollTarget({
-                                      change: previousChange(scrollTarget, changeCount),
-                                    })
-                                  }
+                                  onClick={() => stepToChange(-1)}
                                   className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
                                 >
                                   ↑
@@ -944,11 +962,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                                 <button
                                   type="button"
                                   aria-label="Next change"
-                                  onClick={() =>
-                                    setScrollTarget({
-                                      change: nextChange(scrollTarget, changeCount),
-                                    })
-                                  }
+                                  onClick={() => stepToChange(1)}
                                   className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
                                 >
                                   ↓
@@ -964,11 +978,14 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                               type="button"
                               className="text-link font-semibold underline"
                               onClick={() =>
-                                navigate({
-                                  reviewId: address.reviewId,
-                                  documentId: document.id,
-                                  revision: latest,
-                                })
+                                navigate(
+                                  {
+                                    reviewId: address.reviewId,
+                                    documentId: document.id,
+                                    revision: latest,
+                                  },
+                                  keepPlace(),
+                                )
                               }
                             >
                               Go to the latest revision
@@ -1037,7 +1054,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                           <button
                             type="button"
                             className="mt-2 font-semibold underline"
-                            onClick={() => show({ revision: comparison.to }, null)}
+                            onClick={() => show({ revision: comparison.to })}
                           >
                             Show revision {comparison.to} without changes
                           </button>
@@ -1122,18 +1139,6 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
       </AgentProgressContext.Provider>
     </DraftsContext.Provider>
   );
-}
-
-/** The change before the one in view, wrapping from the first to the last. */
-function previousChange(target: ScrollTarget | null, count: number): number {
-  const current = target?.change;
-  return current === undefined || current <= 0 ? count - 1 : current - 1;
-}
-
-/** The change after the one in view, wrapping from the last to the first. */
-function nextChange(target: ScrollTarget | null, count: number): number {
-  const current = target?.change;
-  return current === undefined ? 0 : (current + 1) % count;
 }
 
 /** A message in the top bar's notice bar, which the reader can dismiss. */
