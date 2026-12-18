@@ -52,16 +52,59 @@ describe('scopeCss', () => {
     );
   });
 
-  it('keeps a query with or, not or nested conditions as a media query', () => {
-    expect(light('@media (min-width: 600px) or (hover: hover) { p { a: b } }')).toBe(
-      '@media (min-width:600px) or (hover:hover){.html-document p{a:b}}',
-    );
-    for (const query of ['not (min-width: 600px)', '((min-width: 600px) and (hover: hover))']) {
-      const scoped = light(`@media ${query} { p { color: red } }`);
-      expect(scoped, query).toMatch(/^@media /);
-      expect(scoped, query).toContain(query.replace(/: /g, ':'));
-      expect(scoped, query).not.toContain('@container');
+  it('turns width conditions inside or, not and nested parentheses into container conditions', () => {
+    const rewritten: [string, string][] = [
+      ['not (min-width: 600px)', '(not (min-width:600px))'],
+      ['not screen and (min-width: 600px)', '(not (min-width:600px))'],
+      ['((min-width: 600px) and (max-width: 900px))', '(min-width:600px) and (max-width:900px)'],
+      ['(max-width: 300px) or (width > 900px)', '((max-width:300px) or (width>900px))'],
+    ];
+    for (const [query, condition] of rewritten) {
+      expect(light(`@media ${query} { p { a: b } }`), query).toBe(
+        `@container doc-html ${condition}{.html-document p{a:b}}`,
+      );
     }
+  });
+
+  it('copies the rules for each side when or joins a width condition and another', () => {
+    expect(light('@media (min-width: 600px) or (hover: hover) { p { a: b } }')).toBe(
+      '@container doc-html (min-width:600px){.html-document p{a:b}}' +
+        '@media (hover:hover){.html-document p{a:b}}',
+    );
+  });
+
+  it('moves a not onto each condition when it negates width and other conditions together', () => {
+    expect(light('@media not ((min-width: 600px) and (hover: hover)) { p { a: b } }')).toBe(
+      '@container doc-html (not (min-width:600px)){.html-document p{a:b}}' +
+        '@media (not (hover:hover)){.html-document p{a:b}}',
+    );
+  });
+
+  it('tests prefers-color-scheme inside or and not against the page theme', () => {
+    const either = '@media (prefers-color-scheme: dark) or (max-width: 600px) { p { a: b } }';
+    expect(dark(either)).toBe('.html-document p{a:b}');
+    expect(light(either)).toBe('@container doc-html (max-width:600px){.html-document p{a:b}}');
+    const notDark = '@media not (prefers-color-scheme: dark) { p { a: b } }';
+    expect(light(notDark)).toBe('.html-document p{a:b}');
+    expect(dark(notDark)).toBe('');
+  });
+
+  it('keeps or, not and nested parentheses of other conditions as a media query', () => {
+    expect(light('@media (hover: hover) or (not (pointer: coarse)) { p { a: b } }')).toBe(
+      '@media ((hover:hover) or (not (pointer:coarse))){.html-document p{a:b}}',
+    );
+  });
+
+  it('leaves a condition that mixes and with or to the browser, which rejects it', () => {
+    expect(light('@media (min-width: 600px) and (hover: hover) or (color) { p { a: b } }')).toBe(
+      '@media ((min-width:600px) and (hover:hover) or (color)){.html-document p{a:b}}',
+    );
+  });
+
+  it('drops a rule whose query mixes width and other conditions in too many combinations', () => {
+    const mixed = '((min-width: 1px) or (hover: hover))';
+    expect(light(`@media ${mixed} { p { a: b } }`)).not.toBe('');
+    expect(light(`@media ${Array(6).fill(mixed).join(' and ')} { p { a: b } }`)).toBe('');
   });
 
   it('drops print rules and keeps screen rules without their query', () => {

@@ -61,8 +61,9 @@ function isKeyframes(name: string): boolean {
  * - Id selectors and `url(#…)` references name the ids that the sanitizer
  *   prefixed.
  * - A width condition of a media query becomes the same condition of a
- *   container query on that element. `prefers-color-scheme` tests the page's
- *   theme, and a print-only query never matches.
+ *   container query on that element, also inside `or`, `not` or nested
+ *   parentheses. `prefers-color-scheme` tests the page's theme, and a
+ *   print-only query never matches.
  * - A `color-scheme` that allows both light and dark takes the theme.
  * - Declarations of `user-select` and `pointer-events` go, and so does every
  *   declaration that would load anything from outside the document. Only a
@@ -75,6 +76,8 @@ function isKeyframes(name: string): boolean {
  *   `DOCUMENT_CLASS`, so it can't match the page outside the element.
  * - A rule that stands for a media query list nested many levels deep stops
  *   growing once its copies pass a budget, and the rewrite then drops it.
+ *   The rewrite also drops a rule whose media query mixes width conditions
+ *   with others in more than `MAX_PAGE_QUERIES` combinations.
  */
 export function scopeCss(css: string, options: ScopeCssOptions): string {
   const sheet = csstree.parse(css, { parseCustomProperty: true });
@@ -119,8 +122,35 @@ interface Place {
   layer: boolean;
 }
 
-/** A media query rewritten for the page, or `never` when it can't match there. */
-type PageQuery = 'never' | { media: string[]; container: string[] };
+/**
+ * A media query rewritten for the page. It matches when all its media
+ * conditions and all its container conditions do. Each condition is one
+ * condition in parentheses, so that `and` can join it to others.
+ */
+interface PageQuery {
+  media: string[];
+  container: string[];
+}
+
+/** The page query that always matches. */
+const ALWAYS: PageQuery = { media: [], container: [] };
+
+/**
+ * The most page queries that one media query may make. A query that mixes
+ * width conditions with others through `or` makes one page query for each
+ * combination, so nested lists of them could otherwise multiply.
+ */
+const MAX_PAGE_QUERIES = 32;
+
+/**
+ * A media condition as the page tests it. True and false stand for
+ * conditions that the page's theme decides.
+ */
+type Condition =
+  | boolean
+  | { kind: 'media' | 'container'; text: string }
+  | { kind: 'not'; operand: Condition }
+  | { kind: 'and' | 'or'; operands: Condition[] };
 
 class Scope {
   private readonly options: ScopeCssOptions;
@@ -237,7 +267,8 @@ class Scope {
     const list = prelude?.type === 'AtrulePrelude' ? prelude.children.first : null;
     if (!list || list.type !== 'MediaQueryList') return [];
     const queries = list.children.toArray().map((query: CssNode) => this.mediaQuery(query));
-    const matching = queries.filter((query) => query !== 'never');
+    if (queries.some((query) => query === null)) return [];
+    const matching = queries.flatMap((query) => query ?? []);
     if (matching.length === 0) return [];
     if (matching.some((query) => query.media.length === 0 && query.container.length === 0)) {
       return children;
@@ -267,41 +298,70 @@ class Scope {
     });
   }
 
-  /** A media query as the page tests it. */
-  private mediaQuery(query: CssNode): PageQuery {
-    if (query.type !== 'MediaQuery') return { media: [csstree.generate(query)], container: [] };
+  /**
+   * A media query as the page tests it: the queries that match when any of
+   * them matches. The result is empty when the query can't match on the page,
+   * and null when its conditions make more than `MAX_PAGE_QUERIES` queries.
+   */
+  private mediaQuery(query: CssNode): PageQuery[] | null {
+    if (query.type !== 'MediaQuery') return [{ media: [csstree.generate(query)], container: [] }];
     const type = query.mediaType?.toLowerCase() ?? null;
+    const screen = type === null || SCREEN_TYPES.has(type);
+    let condition: Condition = query.condition ? this.condition(query.condition) : true;
     if (query.modifier === 'not') {
-      if (query.condition) return { media: [csstree.generate(query)], container: [] };
-      return type !== null && SCREEN_TYPES.has(type) ? 'never' : { media: [], container: [] };
+      // `not print and (…)` matches on a screen, whatever its condition is.
+      if (!screen) return [ALWAYS];
+      condition = negate(condition);
+    } else if (!screen) {
+      return [];
     }
-    if (type !== null && !SCREEN_TYPES.has(type)) return 'never';
-    if (!query.condition) return { media: [], container: [] };
-    const parts = query.condition.children.toArray();
-    const simple = parts.every(
-      (part) =>
-        part.type === 'Feature' ||
-        part.type === 'FeatureRange' ||
-        (part.type === 'Identifier' && part.name.toLowerCase() === 'and'),
-    );
-    // A query with `or`, `not` or nested conditions keeps testing the window.
-    if (!simple) return { media: [csstree.generate(query.condition)], container: [] };
-    const media: string[] = [];
-    const container: string[] = [];
-    for (const part of parts) {
-      if (part.type === 'Feature') {
-        const feature = part.name.toLowerCase();
+    return pageQueries(condition);
+  }
+
+  /**
+   * A media condition as a tree of the page's conditions. A width condition
+   * becomes a container condition, and `prefers-color-scheme` becomes true or
+   * false by the page's theme. A condition that mixes `and` with `or`, or
+   * that the parser read some other way the grammar does not allow, stays as
+   * one media condition, which the browser judges.
+   */
+  private condition(node: CssNode): Condition {
+    switch (node.type) {
+      case 'Feature': {
+        const feature = node.name.toLowerCase();
         if (feature === 'prefers-color-scheme') {
-          const value = part.value ? csstree.generate(part.value).toLowerCase() : null;
-          if (value !== null && value !== this.options.theme) return 'never';
-          continue;
+          const value = node.value ? csstree.generate(node.value).toLowerCase() : null;
+          return value === null || value === this.options.theme;
         }
-        (WIDTH_FEATURES.has(feature) ? container : media).push(csstree.generate(part));
-      } else if (part.type === 'FeatureRange') {
-        (testsWidth(part) ? container : media).push(csstree.generate(part));
+        const kind = WIDTH_FEATURES.has(feature) ? 'container' : 'media';
+        return { kind, text: csstree.generate(node) };
       }
+      case 'FeatureRange':
+        return { kind: testsWidth(node) ? 'container' : 'media', text: csstree.generate(node) };
+      case 'Condition':
+        break;
+      default:
+        return { kind: 'media', text: `(${csstree.generate(node)})` };
     }
-    return { media, container };
+    const parts = node.children.toArray();
+    const operator = (part: CssNode | undefined) =>
+      part?.type === 'Identifier' ? part.name.toLowerCase() : null;
+    const opaque: Condition = { kind: 'media', text: `(${csstree.generate(node)})` };
+    if (operator(parts[0]) === 'not') {
+      if (parts.length !== 2 || operator(parts[1]) !== null) return opaque;
+      return negate(this.condition(parts[1]));
+    }
+    const join = operator(parts[1]);
+    if (parts.length > 1 && join !== 'and' && join !== 'or') return opaque;
+    const operands: Condition[] = [];
+    for (let index = 0; index < parts.length; index += 1) {
+      const isOperand = index % 2 === 0;
+      if (isOperand !== (operator(parts[index]) === null)) return opaque;
+      if (!isOperand && operator(parts[index]) !== join) return opaque;
+      if (index === parts.length - 1 && !isOperand) return opaque;
+      if (isOperand) operands.push(this.condition(parts[index]));
+    }
+    return join === 'or' ? anyOf(operands) : allOf(operands);
   }
 
   /** Rewrite a rule's selectors in place, as `scopeCss` describes. */
@@ -524,6 +584,92 @@ function testsWidth(feature: FeatureRange): boolean {
   return [feature.left, feature.middle, feature.right].some(
     (part) => part?.type === 'Identifier' && part.name.toLowerCase() === 'width',
   );
+}
+
+/** The condition that matches when `condition` does not. */
+function negate(condition: Condition): Condition {
+  if (typeof condition === 'boolean') return !condition;
+  if (condition.kind === 'not') return condition.operand;
+  return { kind: 'not', operand: condition };
+}
+
+/** The condition that matches when all of `operands` match. */
+function allOf(operands: Condition[]): Condition {
+  if (operands.includes(false)) return false;
+  const left = operands.filter((operand) => operand !== true);
+  if (left.length <= 1) return left[0] ?? true;
+  return { kind: 'and', operands: left };
+}
+
+/** The condition that matches when any of `operands` matches. */
+function anyOf(operands: Condition[]): Condition {
+  if (operands.includes(true)) return true;
+  const left = operands.filter((operand) => operand !== false);
+  if (left.length <= 1) return left[0] ?? false;
+  return { kind: 'or', operands: left };
+}
+
+/**
+ * Whether `condition` tests only media features, only container features, or
+ * both. The result is `mixed` for true and false too, which test neither.
+ */
+function kindOf(condition: Condition): 'media' | 'container' | 'mixed' {
+  if (typeof condition === 'boolean') return 'mixed';
+  if ('text' in condition) return condition.kind;
+  if (condition.kind === 'not') return kindOf(condition.operand);
+  const kinds = new Set(condition.operands.map(kindOf));
+  const [only] = kinds;
+  return kinds.size === 1 ? only : 'mixed';
+}
+
+/**
+ * The text of `condition` as one condition in parentheses.
+ * `condition` must be neither true nor false.
+ */
+function conditionText(condition: Condition): string {
+  if (typeof condition === 'boolean') throw new Error('A constant condition has no text.');
+  if ('text' in condition) return condition.text;
+  if (condition.kind === 'not') return `(not ${conditionText(condition.operand)})`;
+  return `(${condition.operands.map(conditionText).join(` ${condition.kind} `)})`;
+}
+
+/**
+ * The page queries that match when `condition` does, as `mediaQuery`
+ * describes. A media condition can't join a container condition with `or`
+ * or `not`, so a condition that mixes them splits into several queries.
+ */
+function pageQueries(condition: Condition): PageQuery[] | null {
+  if (typeof condition === 'boolean') return condition ? [ALWAYS] : [];
+  const kind = kindOf(condition);
+  if (condition.kind !== 'and' && kind !== 'mixed') {
+    const text = conditionText(condition);
+    return [kind === 'media' ? { media: [text], container: [] } : { media: [], container: [text] }];
+  }
+  if ('text' in condition) return null; // An atom is never mixed, so this never happens.
+  if (condition.kind === 'not') {
+    // Only `and` and `or` can mix the two kinds, and De Morgan's laws move
+    // the `not` onto their operands. `negate` never nests one `not` in another.
+    const operand = condition.operand;
+    if (typeof operand === 'boolean' || !('operands' in operand)) return null;
+    const negated = operand.operands.map(negate);
+    return pageQueries(operand.kind === 'and' ? anyOf(negated) : allOf(negated));
+  }
+  let queries: PageQuery[] = condition.kind === 'and' ? [ALWAYS] : [];
+  for (const operand of condition.operands) {
+    const these = pageQueries(operand);
+    if (these === null) return null;
+    queries =
+      condition.kind === 'or'
+        ? [...queries, ...these]
+        : queries.flatMap((query) =>
+            these.map((other) => ({
+              media: [...query.media, ...other.media],
+              container: [...query.container, ...other.container],
+            })),
+          );
+    if (queries.length > MAX_PAGE_QUERIES) return null;
+  }
+  return queries;
 }
 
 /**
