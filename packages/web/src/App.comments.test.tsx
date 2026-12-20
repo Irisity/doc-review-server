@@ -264,6 +264,30 @@ describe('comments on the review page', () => {
     }
   });
 
+  it('copies the quote from the new comment form and keeps the form open', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const server = fakeServer({});
+      await openPage(server);
+      select('New words');
+      await screen.findByLabelText('New comment');
+      // A browser empties the document's selection when the form's field
+      // takes the focus, so the release after the click finds no selection.
+      window.getSelection()!.removeAllRanges();
+
+      const button = screen.getByRole('button', { name: 'Copy quote' });
+      fireEvent.mouseUp(button, { button: 0 });
+      fireEvent.click(button);
+
+      await screen.findByRole('button', { name: 'Copied' });
+      expect(writeText).toHaveBeenCalledWith('New words');
+      expect(screen.getByLabelText('New comment')).toBeTruthy();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('sends the comment to the agent unticked when the reader unticks it', async () => {
     const server = fakeServer({});
     await openPage(server);

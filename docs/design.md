@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-18.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-20.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -1053,6 +1053,18 @@ works on beside its text:
 - A click on a card whose highlight is out of view scrolls the page. The
   highlight then sits just below the top bar and the header of the card that
   holds the document. A click on a highlight leaves the page where it is.
+
+The form for a new comment shows the selected text above its field. The
+field takes the keyboard focus when the form opens, and that empties the
+selection in the document, so Ctrl+C copies nothing. To let the reviewer copy
+the selected text anyway, a button beside the quote copies it. The button
+shows while the pointer is over the quote or the button has the keyboard
+focus. It always shows on a touch screen, which has no hover.
+
+After a click, the button shows a check mark for a moment. When the browser
+refuses to copy, the form tells the reviewer to select the quote and press
+Ctrl+C. A selection inside the quote leaves the form open, so the reviewer
+can copy the quote that way.
 
 After an update, the reviewer checks each change the agent made and
 resolves its thread. While the document in view has threads whose change

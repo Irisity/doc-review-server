@@ -7,6 +7,7 @@ import { DisplayMenu } from './components/DisplayMenu';
 import { DocumentList } from './components/DocumentList';
 import { DocumentView, type LocalLink, type ScrollTarget } from './components/DocumentView';
 import { MarkReviewed } from './components/MarkReviewed';
+import { NewCommentQuote } from './components/NewCommentQuote';
 import { OrphanedThreads } from './components/OrphanedThreads';
 import { OwnerActions, UPDATE_REQUESTED_NOTICE } from './components/OwnerActions';
 import { ResolveChanged } from './components/ResolveChanged';
@@ -1110,9 +1111,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                               commenting &&
                               selection && (
                                 <div className="flex flex-col gap-2.5">
-                                  <blockquote className="m-0 font-[family-name:var(--doc-font)] italic text-[13px] text-ink-2 break-words">
-                                    {selection.text}
-                                  </blockquote>
+                                  <NewCommentQuote key={newCommentKey} quote={selection.text} />
                                   <CommentForm
                                     key={newCommentKey}
                                     draftKey={`new:${newCommentKey}`}
