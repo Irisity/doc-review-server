@@ -855,164 +855,171 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
               </aside>
             )}
 
-            <main className="flex-1 min-w-0 px-6 pt-5 pb-16">
+            <main className="flex-1 min-w-0 px-6 pb-16">
               {/* The document's card. Its header sticks below the top bar, so the
                 document's name and its controls stay in view, and it keeps the
-                banner about newer revisions with them. */}
+                banner about newer revisions with them. The sticky element holds
+                the gap above the card and draws the card's top border, so it
+                sticks where it starts. The header's buttons then stay under the
+                pointer when a click on one scrolls the page. The gap's background
+                also covers the card's side borders as the document scrolls under
+                it. */}
               <section
                 aria-labelledby="doc-review:document-heading"
-                className="mx-auto max-w-[1200px] rounded-lg border border-line"
+                className="mx-auto max-w-[1200px] rounded-b-lg border-x border-b border-line"
               >
                 <div
                   ref={setDocumentHeader}
-                  className="sticky top-[var(--top-bar-height)] z-10 rounded-t-lg border-b border-line bg-page-alt"
+                  className="sticky top-[var(--top-bar-height)] z-10 -mx-px pt-5 bg-page"
                 >
-                  <div className="flex flex-col gap-2 px-5 py-2.5">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted">
-                      <h2
-                        ref={documentHeading}
-                        id="doc-review:document-heading"
-                        tabIndex={-1}
-                        className="m-0 min-w-0 break-all text-[13px] font-normal"
-                      >
-                        {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
-                        <span className="text-[15px] font-semibold text-ink">{name}</span>
-                      </h2>
-                      <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
-                        {comments?.state === 'ready' && (
-                          <span>
-                            {openHere} open {openHere === 1 ? 'comment' : 'comments'}
+                  <div className="rounded-t-lg border border-line bg-page-alt">
+                    <div className="flex flex-col gap-2 px-5 py-2.5">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted">
+                        <h2
+                          ref={documentHeading}
+                          id="doc-review:document-heading"
+                          tabIndex={-1}
+                          className="m-0 min-w-0 break-all text-[13px] font-normal"
+                        >
+                          {document.repository} / {folder && `${folder.replaceAll('/', ' / ')} / `}
+                          <span className="text-[15px] font-semibold text-ink">{name}</span>
+                        </h2>
+                        <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+                          {comments?.state === 'ready' && (
+                            <span>
+                              {openHere} open {openHere === 1 ? 'comment' : 'comments'}
+                            </span>
+                          )}
+                          <ResolveChanged threadIds={changedHere} onResolve={resolveThreads} />
+                          {resolvedHere > 0 && (
+                            <button
+                              type="button"
+                              aria-pressed={showResolved}
+                              onClick={() => setShowResolved(!showResolved)}
+                              className="text-link underline"
+                            >
+                              {showResolved ? 'Hide resolved' : `Show resolved (${resolvedHere})`}
+                            </button>
+                          )}
+                          <span className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Previous document"
+                              disabled={!previous}
+                              onClick={() => previous && openDocument(previous.id)}
+                              className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                            >
+                              ‹
+                            </button>
+                            <span className="px-1">
+                              Document {position + 1} of {documents.length}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Next document"
+                              disabled={!next}
+                              onClick={() => next && openDocument(next.id)}
+                              className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
+                            >
+                              ›
+                            </button>
                           </span>
-                        )}
-                        <ResolveChanged threadIds={changedHere} onResolve={resolveThreads} />
-                        {resolvedHere > 0 && (
-                          <button
-                            type="button"
-                            aria-pressed={showResolved}
-                            onClick={() => setShowResolved(!showResolved)}
-                            className="text-link underline"
-                          >
-                            {showResolved ? 'Hide resolved' : `Show resolved (${resolvedHere})`}
-                          </button>
-                        )}
-                        <span className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            aria-label="Previous document"
-                            disabled={!previous}
-                            onClick={() => previous && openDocument(previous.id)}
-                            className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
-                          >
-                            ‹
-                          </button>
-                          <span className="px-1">
-                            Document {position + 1} of {documents.length}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label="Next document"
-                            disabled={!next}
-                            onClick={() => next && openDocument(next.id)}
-                            className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2 disabled:opacity-40"
-                          >
-                            ›
-                          </button>
                         </span>
-                      </span>
-                    </div>
-                    {/* The diff switch opens the row, beside the revision pickers it
+                      </div>
+                      {/* The diff switch opens the row, beside the revision pickers it
                       changes, and Mark as reviewed keeps a fixed size at the right end.
                       What changes with the view sits between them, so neither control
                       moves when the reader turns the diff on. Both stay at the top when
                       a narrow window wraps the middle. A window too narrow for the
                       middle's minimum width moves Mark as reviewed to a row of its own. */}
-                    <div className="flex flex-wrap items-start gap-x-4 gap-y-2.5">
-                      <div className="flex-none">
-                        <DiffSwitch
-                          on={comparison !== null}
-                          revisionCount={document.revisions.length}
-                          onToggle={toggleDiff}
-                        />
-                      </div>
-                      <div className="flex flex-1 min-w-[13rem] flex-wrap items-center gap-x-4 gap-y-2.5">
-                        <RevisionControls
-                          revisions={document.revisions}
-                          reading={reading}
-                          comparison={comparison}
-                          now={now}
-                          onRead={(picked) => show({ revision: picked })}
-                          onCompare={showComparison}
-                        />
-                        {comparison && diff && (
-                          <span className="flex items-center gap-1.5 text-[13px]">
-                            <span className="text-muted">
-                              {changeCount === 0
-                                ? `Revisions ${comparison.from} and ${comparison.to} read the same.`
-                                : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
-                            </span>
-                            {changeCount > 0 && (
-                              <>
-                                <button
-                                  type="button"
-                                  aria-label="Previous change"
-                                  onClick={() => stepToChange(-1)}
-                                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
-                                >
-                                  ↑
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Next change"
-                                  onClick={() => stepToChange(1)}
-                                  className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
-                                >
-                                  ↓
-                                </button>
-                              </>
-                            )}
-                          </span>
-                        )}
-                        {reading !== latest && !comparison && !banner && (
-                          <span className="text-muted">
-                            You're reading an older revision.{' '}
-                            <button
-                              type="button"
-                              className="text-link font-semibold underline"
-                              onClick={() =>
-                                navigate(
-                                  {
-                                    reviewId: address.reviewId,
-                                    documentId: document.id,
-                                    revision: latest,
-                                  },
-                                  keepPlace(),
-                                )
-                              }
-                            >
-                              Go to the latest revision
-                            </button>
-                          </span>
-                        )}
-                      </div>
-                      {me && (
-                        <div className="flex-none ml-auto">
-                          <MarkReviewed
-                            revision={reading}
-                            reviewed={isReviewed(document, reading)}
-                            readOnly={readOnly}
-                            onMark={markRevision}
+                      <div className="flex flex-wrap items-start gap-x-4 gap-y-2.5">
+                        <div className="flex-none">
+                          <DiffSwitch
+                            on={comparison !== null}
+                            revisionCount={document.revisions.length}
+                            onToggle={toggleDiff}
                           />
                         </div>
-                      )}
+                        <div className="flex flex-1 min-w-[13rem] flex-wrap items-center gap-x-4 gap-y-2.5">
+                          <RevisionControls
+                            revisions={document.revisions}
+                            reading={reading}
+                            comparison={comparison}
+                            now={now}
+                            onRead={(picked) => show({ revision: picked })}
+                            onCompare={showComparison}
+                          />
+                          {comparison && diff && (
+                            <span className="flex items-center gap-1.5 text-[13px]">
+                              <span className="text-muted">
+                                {changeCount === 0
+                                  ? `Revisions ${comparison.from} and ${comparison.to} read the same.`
+                                  : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
+                              </span>
+                              {changeCount > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    aria-label="Previous change"
+                                    onClick={() => stepToChange(-1)}
+                                    className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Next change"
+                                    onClick={() => stepToChange(1)}
+                                    className="w-7 h-7 rounded-md border border-line-input bg-surface text-ink-2"
+                                  >
+                                    ↓
+                                  </button>
+                                </>
+                              )}
+                            </span>
+                          )}
+                          {reading !== latest && !comparison && !banner && (
+                            <span className="text-muted">
+                              You're reading an older revision.{' '}
+                              <button
+                                type="button"
+                                className="text-link font-semibold underline"
+                                onClick={() =>
+                                  navigate(
+                                    {
+                                      reviewId: address.reviewId,
+                                      documentId: document.id,
+                                      revision: latest,
+                                    },
+                                    keepPlace(),
+                                  )
+                                }
+                              >
+                                Go to the latest revision
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                        {me && (
+                          <div className="flex-none ml-auto">
+                            <MarkReviewed
+                              revision={reading}
+                              reviewed={isReviewed(document, reading)}
+                              readOnly={readOnly}
+                              onMark={markRevision}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
+                    {banner && (
+                      <RevisionBanner
+                        banner={banner}
+                        onAction={onBannerAction}
+                        onDismiss={() => setDismissedBanner(bannerKey)}
+                      />
+                    )}
                   </div>
-                  {banner && (
-                    <RevisionBanner
-                      banner={banner}
-                      onAction={onBannerAction}
-                      onDismiss={() => setDismissedBanner(bannerKey)}
-                    />
-                  )}
                 </div>
                 {/* After the header and before the document, so the header's
                   height is measured before the document scrolls. */}
