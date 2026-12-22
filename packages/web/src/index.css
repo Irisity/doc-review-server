@@ -478,9 +478,6 @@ body {
   color: var(--diff-del-ink);
   text-decoration: line-through;
 }
-:is(.doc-prose, .html-document) [data-diff-change] {
-  scroll-margin-top: calc(var(--sticky-height) + 0.5rem);
-}
 
 /* The comment and diff rules above tie with or lose to a document's own CSS,
    which comes later in the page, so a document rule such as `.note mark { background: blue }`

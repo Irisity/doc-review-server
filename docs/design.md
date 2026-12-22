@@ -1,6 +1,6 @@
 # doc-review-server design
 
-This design is a draft, written on 2026-12-01 and last changed on 2026-12-20.
+This design is a draft, written on 2026-12-01 and last changed on 2026-12-22.
 
 doc-review-server lets colleagues review a markdown document in a browser
 while the author's coding agent watches the review and answers the comments
@@ -968,13 +968,31 @@ These rules decide what a reviewer sees:
   with [newer]". The older side can't be set to a revision at or after the
   newer side. Moving the newer side to or before the older side moves the
   older side to the revision before it.
-- The diff says how many changes it found, and buttons step to the previous
-  and next change. Two revisions with the same rendered text show no marks,
-  and the page says they read the same.
-- A step starts from where the reader is reading. The next change is the
-  first one below the top of the view, and the previous change is the last
-  one above it. While the change that the last step went to is still in
-  view, a step goes to the change after or before it. Steps wrap around at
+- The diff says how many paragraphs it changed, and buttons step to the
+  previous and next changed paragraph. Two revisions with the same rendered
+  text show no marks, and the page says they read the same. When the page
+  can't place the diff's marks on the revision's text, it says how many
+  changes the diff found and offers no step buttons.
+- A *changed paragraph* is a block that holds at least one change, such as a
+  paragraph, a heading, a list item or a table row. A block that the newer
+  revision removed counts as one too. All the changes in one block take one
+  step. A change that runs across several blocks, such as an edit across two
+  list items, takes one step for each block.
+- Removed blocks and the added block right after them, which replaces them,
+  form one changed paragraph. A renamed heading therefore takes one step,
+  though it shows as the old heading struck through above the new one.
+- A step scrolls the changed paragraph to one line below the sticky bars, so
+  the reader sees the line before it too. A changed paragraph that fits in
+  the view then shows whole. Below the document, the diff leaves empty space
+  as tall as the window less the sticky bars. Every step therefore moves the
+  page, even the step to the last changed paragraph.
+- A step starts from where the reader is reading. The next changed paragraph
+  is the first one that starts more than a line below where a step would put
+  it. The previous one is the last one whose start the sticky bars hide.
+  Every step therefore moves the page by at least a line, even after the
+  reader nudges the page by hand.
+- While the start of the changed paragraph that the last step went to is in
+  view, a step goes to the one after or before it. Steps wrap around at
   either end of the diff.
 - In the diff, a reviewer comments on the newer revision's text as in the
   full document. A selection that takes in removed text can't start a

@@ -57,7 +57,7 @@ import {
 import { findDocument, readingOrder, splitPath } from './lib/documents';
 import { DraftsContext, type Drafts } from './lib/drafts';
 import { AgentProgressContext, type AgentProgress } from './lib/agent-progress';
-import { changeTops, stepChange } from './lib/change-steps';
+import { changedParagraphs, paragraphPlaces, stepParagraph } from './lib/change-steps';
 import { readingPlace, stickyBarsHeight } from './lib/reading-place';
 import { pageDiff, renderRevision } from './lib/render-revision';
 import type { Reload } from './lib/review-events';
@@ -102,6 +102,8 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
   // The revision the reader made the selection on, which a new comment anchors to.
   const [selectionRevision, setSelectionRevision] = useState<number | undefined>(undefined);
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null);
+  // How many paragraphs the diff in view marked on the page.
+  const [paragraphCount, setParagraphCount] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   // The review whose author asked for an update that no new revision has
   // answered yet. Its notice stays while the reader moves between the
@@ -680,18 +682,26 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
       throw new Error("Some threads weren't resolved. Try again.");
   };
   const changeCount = diff?.diff.changes ?? 0;
-  // A step starts from the last step's change while it is in view, and
+  // The page counts the paragraphs that the changes fall in. When it could
+  // mark none of the diff's changes, it gives the diff's own count.
+  const changeSummary =
+    paragraphCount > 0
+      ? `${paragraphCount} ${paragraphCount === 1 ? 'changed paragraph' : 'changed paragraphs'}`
+      : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`;
+  // A step starts from the last step's paragraph while it is in view, and
   // otherwise from where the reader is reading.
   const stepToChange = (direction: 1 | -1) => {
     const container = articleRef.current;
     if (!container) return;
+    const places = paragraphPlaces(changedParagraphs(container));
+    if (places.length === 0) return;
     const start = {
-      tops: changeTops(container, changeCount),
+      places,
       line: stickyBarsHeight(),
       bottom: window.innerHeight,
-      last: scrollTarget?.change,
+      last: scrollTarget?.changedParagraph,
     };
-    setScrollTarget({ change: stepChange(start, changeCount, direction) });
+    setScrollTarget({ changedParagraph: stepParagraph(start, direction) });
   };
   // The rail is empty when it has no thread to show and no comment being written.
   const railEmpty =
@@ -954,9 +964,9 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                               <span className="text-muted">
                                 {changeCount === 0
                                   ? `Revisions ${comparison.from} and ${comparison.to} read the same.`
-                                  : `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`}
+                                  : changeSummary}
                               </span>
-                              {changeCount > 0 && (
+                              {paragraphCount > 0 && (
                                 <>
                                   <button
                                     type="button"
@@ -1086,6 +1096,7 @@ export function App({ fetchFn = fetch, eventSource = globalThis.EventSource }: P
                           activeThreadId={activeThreadId}
                           onHighlightClick={setActiveThreadId}
                           onPainted={onPainted}
+                          onChangedParagraphs={setParagraphCount}
                         />
                       ) : (
                         <p className="text-muted">Loading the document…</p>

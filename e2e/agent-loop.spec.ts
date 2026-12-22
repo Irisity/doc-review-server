@@ -97,7 +97,7 @@ test('the agent answers comments as they arrive, updates on request, and stops a
   const page = anna.getByRole('article', { name: 'Document' });
   await expect(page.locator('ins')).toHaveText(['sixty']);
   await expect(page.locator('del')).toHaveText(['thirty']);
-  await expect(anna.getByText('1 change', { exact: true })).toBeVisible();
+  await expect(anna.getByText('1 changed paragraph', { exact: true })).toBeVisible();
   await anna.getByRole('button', { name: 'Mark as reviewed' }).click();
   await expect(anna.getByText('Reviewed', { exact: true })).toBeVisible();
   await expect(

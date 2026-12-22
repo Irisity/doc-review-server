@@ -15,12 +15,8 @@ import {
   type SelectionHighlight,
 } from '../lib/comment-highlights';
 import { markDiagram } from '../lib/diagrams';
-import {
-  DIFF_CHANGE_ATTRIBUTE,
-  paintDiffBlocks,
-  paintDiffText,
-  type PageDiff,
-} from '../lib/diff-marks';
+import { changedParagraphs, scrollToParagraph } from '../lib/change-steps';
+import { paintDiffBlocks, paintDiffText, type PageDiff } from '../lib/diff-marks';
 import { assignHeadingIds, uniqueSlugs } from '../lib/heading-slugs';
 import { lineStartOffset } from '../lib/render-revision';
 import { scrollToPlace, stickyBarsHeight, type ReadingPlace } from '../lib/reading-place';
@@ -33,8 +29,8 @@ export interface ScrollTarget {
   fragment?: string;
   /** A source line, counted from 1, from a link such as `plan.md:12`. */
   line?: number;
-  /** A change of the diff in view, counted from 0. */
-  change?: number;
+  /** A changed paragraph of the diff in view, counted from 0, as `changedParagraphs` lists them. */
+  changedParagraph?: number;
   /** The reader's place in another view of the same document, which the page keeps. */
   place?: ReadingPlace;
 }
@@ -74,6 +70,8 @@ interface Props {
   onHighlightClick?: (threadId: string) => void;
   /** Runs after each repaint, with the threads whose quote the page could not find. */
   onPainted?: (unpainted: ReadonlySet<string>) => void;
+  /** Runs after each repaint, with how many paragraphs the diff marked on the page. */
+  onChangedParagraphs?: (count: number) => void;
   /** The diff to mark on this revision, which is its newer side, or null to show it in full. */
   diff?: PageDiff | null;
   /** The code of each Mermaid diagram, in source order. */
@@ -105,6 +103,7 @@ export const DocumentView = memo(function DocumentView({
   activeThreadId = null,
   onHighlightClick,
   onPainted,
+  onChangedParagraphs,
   diff = null,
   diagramSources,
   css,
@@ -195,6 +194,7 @@ export const DocumentView = memo(function DocumentView({
     }
     // Removed blocks go in last, so they count toward neither the diagrams nor the outline.
     if (diff) paintDiffBlocks(container, diff);
+    onChangedParagraphs?.(diff ? changedParagraphs(container).length : 0);
     onPainted?.(paintHighlights(container, highlights, diagramElements, selection));
     // The outline lists a slide of an HTML presentation by its first heading.
     const listedSlides = new Set<Element>();
@@ -228,6 +228,7 @@ export const DocumentView = memo(function DocumentView({
     highlights,
     selection,
     onPainted,
+    onChangedParagraphs,
     containerRef,
     diff,
     isHtml,
@@ -315,6 +316,9 @@ export const DocumentView = memo(function DocumentView({
         ref={containerRef}
         onClick={handleClick}
         className={isHtml ? DOCUMENT_CLASS : 'doc-prose prose max-w-none'}
+        // A diff leaves a window's height of space below the document, so a
+        // step can scroll even the last changed paragraph to the top of the view.
+        style={diff ? { paddingBottom: 'calc(100vh - var(--sticky-height, 0px))' } : undefined}
         aria-label="Document"
       />
     </>
@@ -353,6 +357,11 @@ function keepPageAttributes(from: Element, to: Element): void {
  */
 function scrollToTarget(container: HTMLElement, source: string, target: ScrollTarget): boolean {
   if (target.place) return scrollToPlace(container, source, target.place, stickyBarsHeight());
+  if (target.changedParagraph !== undefined) {
+    const paragraph = changedParagraphs(container)[target.changedParagraph];
+    if (paragraph) scrollToParagraph(paragraph, stickyBarsHeight(), scrollBehavior(target));
+    return paragraph !== undefined;
+  }
   const element = findTarget(container, source, target);
   element?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior(target) });
   return element !== null;
@@ -360,9 +369,6 @@ function scrollToTarget(container: HTMLElement, source: string, target: ScrollTa
 
 /** The element a scroll target names in the shown revision, or null. */
 function findTarget(container: HTMLElement, source: string, target: ScrollTarget): Element | null {
-  if (target.change !== undefined) {
-    return container.querySelector(`[${DIFF_CHANGE_ATTRIBUTE}="${target.change}"]`);
-  }
   if (target.fragment) {
     let id = target.fragment;
     try {
@@ -389,13 +395,13 @@ function findTarget(container: HTMLElement, source: string, target: ScrollTarget
 }
 
 /**
- * A step to a change of the diff scrolls smoothly, as md-redline's diff does,
+ * A step to a changed paragraph of the diff scrolls smoothly, as md-redline's diff does,
  * so the reader sees which way the document moved. Other targets, such as a
  * link to a heading, jump. A reader who asks the system for less motion gets
  * a jump every time.
  */
 function scrollBehavior(target: ScrollTarget): ScrollBehavior {
-  if (target.change === undefined) return 'auto';
+  if (target.changedParagraph === undefined) return 'auto';
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   return reduced ? 'auto' : 'smooth';
 }
