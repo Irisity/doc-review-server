@@ -13,11 +13,20 @@ Never open a browser. Print links, and the author opens them.
 
 ## Start or resume a review
 
-To start a review, publish the documents with a title that says what the review is about:
+To start a review of a new piece of work, publish the documents with `--new` and a title that says
+what the review is about:
 
 ```sh
-doc-review publish --title "Probe interval plan" docs/plan.md
+doc-review publish --new --title "Probe interval plan" docs/plan.md
 ```
+
+Without `--new` or `--review`, `publish` uses the newest review that already holds one of the files,
+even a closed one about other work. It reopens that review, and `--title` replaces its title.
+
+When you do not know whether the work already has a review, run
+`doc-review comments docs/plan.md --json`. It prints the id, title and state of the newest review
+that holds the file. If that review is about the same work, publish to it with `--review <id>` and
+no `--title`. Otherwise use `--new`. Ask the author when you cannot tell.
 
 Print the review's link from the output, then start watching.
 
@@ -32,9 +41,10 @@ your changes first, then publish your changes. Reviewers then read your changes 
 that you created has no earlier version, so publish it once.
 
 1. Publish the earlier version before your first edit, from the file's own path, because the path
-   names the document: `doc-review publish --title "<title>" docs/plan.md`. Note the review's id
-   from the output. `publish` skips a file that already matches its latest revision, and that is
-   fine.
+   names the document: `doc-review publish --new --title "<title>" docs/plan.md`. When the same work
+   already has a review, use `--review <id>` in place of `--new --title "<title>"`. Note the
+   review's id from the output. `publish` skips a file that already matches its latest revision, and
+   that is fine.
 2. When you already edited the file, copy your version to a file outside the repository, and write
    the earlier version into the file to publish it. Take the earlier version from git, such as
    `git show HEAD:docs/plan.md`, only when the file had no uncommitted changes before yours. Then
@@ -141,8 +151,8 @@ the whole review:
    takes only the review's id, which every event gives in its `review` field.
 4. In each thread whose planned change you just published, reply with the revision number and
    what changed, such as the new wording, so its reviewer can check it and resolve the thread.
-   Pass `--seq` with the thread's newest `seq` from your event lines or from
-   `doc-review comments --json`.
+   Pass `--seq` with the thread's newest `seq` from your event lines, or its newest `latestSeq`
+   from `doc-review comments <review> --json`.
 5. Answer a comment that arrives during the update at once. Its change waits for the next update.
 
 ## Close a review

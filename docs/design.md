@@ -1520,7 +1520,11 @@ with the outcome. After that the skill adds these rules:
 
 1. When the author asks for a review, publish the document with a
    `--title` that says what the review is about, print the links, and
-   start watching.
+   start watching. Pass `--new` for a new piece of work, because `publish`
+   otherwise continues the newest review that holds the document, even one
+   about other work. When the same work already has a review, publish to it
+   with `--review`, and leave out `--title` so that the review keeps its
+   title.
 2. Some changes happen outside a review update, such as a plan the author
    asks the agent to revise. When the agent shows such a change to the
    author, it publishes the file as it was before the changes, then
